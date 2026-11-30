@@ -10,6 +10,7 @@ using TagEverything.Core.Data;
 using TagEverything.Core.Services;
 using TagEverything.UI.Helpers;
 using TagEverything.UI.ViewModels;
+using TagEverything.UI.Views;
 
 namespace TagEverything.UI
 {
@@ -74,7 +75,7 @@ namespace TagEverything.UI
                 }
                 else
                 {
-                    MessageBox.Show("必须选择库文件夹才能运行应用程序。");
+                    PromptWindow.ShowWarning("必须选择库文件夹才能运行应用程序。", "需要选择库文件夹");
                     Shutdown();
                     return;
                 }
@@ -88,21 +89,18 @@ namespace TagEverything.UI
             {
                 var recovery = await ServiceProvider.GetRequiredService<LibrarySwitchService>()
                     .InitializeAsync(Settings.Current.LibraryPath);
-                if (recovery.Count > 0) MessageBox.Show(string.Join("\n", recovery), "库恢复报告");
+                if (recovery.Count > 0) PromptWindow.ShowInfo(string.Join("\n", recovery), "库恢复报告");
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    $"无法初始化库数据库：{ex.Message}",
-                    "启动失败",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+                PromptWindow.ShowError($"无法初始化库数据库：{ex.Message}", "启动失败");
                 Shutdown();
                 return;
             }
 
-            var mainWindow = ServiceProvider.GetRequiredService<MainWindow>();
-            mainWindow.Show();
+            MainWindow = ServiceProvider.GetRequiredService<MainWindow>();
+            MainWindow.Show();
+            ShutdownMode = ShutdownMode.OnLastWindowClose;
         }
 
         private void ConfigureServices(IServiceCollection services)

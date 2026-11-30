@@ -95,10 +95,10 @@
         <!-- Buttons -->
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
             <Button x:Name="DifferentButton" Content="误报，不再提示此对文件" Style="{StaticResource QuietButton}" Margin="0,0,8,0" Click="Different_Click"/>
-            <Button Content="取消" Style="{StaticResource QuietButton}"
-                    Margin="0,0,8,0" Click="Cancel_Click"/>
             <Button Content="继续导入" Style="{StaticResource PrimaryButton}"
                     Click="Import_Click"/>
+            <Button Content="取消" Style="{StaticResource QuietButton}"
+                    Margin="8,0,0,0" Click="Cancel_Click"/>
         </StackPanel>
     </Grid>
 </Window>

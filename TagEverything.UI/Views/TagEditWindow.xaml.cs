@@ -119,7 +119,7 @@ namespace TagEverything.UI.Views
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"保存失败: {ex.Message}");
+                PromptWindow.ShowError(ex.Message, "保存标签失败", this);
                 SaveButton.IsEnabled = true;
             }
         }

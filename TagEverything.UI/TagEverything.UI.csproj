@@ -29,6 +29,9 @@
   <ItemGroup>
     <Resource Include="Assets\TagEverything.ico" />
     <Resource Include="Assets\TagEverything.png" />
+    <None Update="Assets\TagEverything.ico" TargetPath="TagEverything.ico"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          ExcludeFromSingleFile="true" />
     <None Update="ffmpeg.exe">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

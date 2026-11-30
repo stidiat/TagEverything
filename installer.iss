@@ -1,14 +1,16 @@
 ﻿[Setup]
 AppName=TagEverything
-AppVersion=1.2.1
+AppVersion=1.2.2
 AppVerName=TagEverything
 DefaultDirName={autopf}\TagEverything
 DefaultGroupName=TagEverything
 OutputDir=.\Installer
 OutputBaseFilename=TagEverything_Setup
 SetupIconFile=TagEverything.UI\Assets\TagEverything.ico
-UninstallDisplayIcon={app}\TagEverything.exe
+UninstallDisplayIcon={app}\bin\TagEverything.ico
 Compression=lzma
+LZMAUseSeparateProcess=yes
+CompressionThreads=1
 SolidCompression=yes
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
@@ -24,8 +26,8 @@ Source: "publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs creat
 
 [Icons]
 #ifndef SmokeTest
-Name: "{group}\TagEverything"; Filename: "{app}\TagEverything.exe"
-Name: "{autodesktop}\TagEverything"; Filename: "{app}\TagEverything.exe"; Tasks: desktopicon
+Name: "{group}\TagEverything"; Filename: "{app}\TagEverything.exe"; IconFilename: "{app}\bin\TagEverything.ico"
+Name: "{autodesktop}\TagEverything"; Filename: "{app}\TagEverything.exe"; IconFilename: "{app}\bin\TagEverything.ico"; Tasks: desktopicon
 #endif
 
 [Tasks]
@@ -35,7 +37,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 #ifndef SmokeTest
 Root: HKCR; Subkey: ".library"; ValueType: string; ValueName: ""; ValueData: "TagEverythingLibrary"; Flags: uninsdeletevalue
 Root: HKCR; Subkey: "TagEverythingLibrary"; ValueType: string; ValueName: ""; ValueData: "TagEverything Library File"; Flags: uninsdeletekey
-Root: HKCR; Subkey: "TagEverythingLibrary\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\TagEverything.exe,0"
+Root: HKCR; Subkey: "TagEverythingLibrary\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\TagEverything.ico"",0"
 Root: HKCR; Subkey: "TagEverythingLibrary\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\TagEverything.exe"" ""%1"""
 #endif
 

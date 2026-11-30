@@ -65,11 +65,11 @@ namespace TagEverything.UI.Views
                         monitorService.UpdatePath(path);
                     });
                 PathChanged = true;
-                if (recovery.Count > 0) MessageBox.Show(this, string.Join("\n", recovery), "库恢复报告");
+                if (recovery.Count > 0) PromptWindow.ShowInfo(string.Join("\n", recovery), "库恢复报告", this);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"无法切换库目录：{ex.Message}", "切换失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                PromptWindow.ShowError($"无法切换库目录：{ex.Message}", "切换失败", this);
             }
             finally
             {
@@ -86,7 +86,7 @@ namespace TagEverything.UI.Views
             else
             {
                 try { App.Settings.Save(); }
-                catch (Exception ex) { e.Cancel = true; MessageBox.Show(this, $"保存设置失败：{ex.Message}"); }
+                catch (Exception ex) { e.Cancel = true; PromptWindow.ShowError(ex.Message, "保存设置失败", this); }
             }
             base.OnClosing(e);
         }

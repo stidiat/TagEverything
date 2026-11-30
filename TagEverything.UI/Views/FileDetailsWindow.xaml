@@ -63,8 +63,8 @@
         </StackPanel>
 
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button Content="取消" Style="{StaticResource QuietButton}" Margin="0,0,8,0" Click="Cancel_Click"/>
             <Button Style="{StaticResource PrimaryButton}" Content="确认导入" x:Name="ConfirmButton" Click="Confirm_Click" IsEnabled="False"/>
+            <Button Content="取消" Style="{StaticResource QuietButton}" Margin="8,0,0,0" Click="Cancel_Click"/>
         </StackPanel>
     </Grid>
 </Window>

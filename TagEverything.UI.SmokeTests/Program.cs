@@ -81,12 +81,46 @@ internal static class Program
             PumpUntil(() => !vm.IsLoading && vm.TotalFiles == 205);
             main.UpdateLayout();
             var list = (ListBox)main.FindName("FilesListBox");
+            var card = Descendants<MaterialDesignThemes.Wpf.Card>(list).First(tile => tile.ContextMenu != null);
+            CheckFileMenu(card, application);
+            Require(!ContextMenuService.GetIsEnabled(list), "The tile background has no menu without a multiple selection");
+            list.SelectedItems.Add(list.Items[0]);
+            list.SelectedItems.Add(list.Items[1]);
+            Require(ContextMenuService.GetIsEnabled(list), "The tile background offers batch actions with a multiple selection");
+            CheckFileMenu(list, application);
+            list.UnselectAll();
+            var record = (FileRecord)card.DataContext;
+            var cancelDeletion = application.Dispatcher.InvokeAsync(() =>
+            {
+                var prompt = application.Windows.Cast<Window>().Single(window => window != main);
+                try
+                {
+                    var cancel = (Button)prompt.FindName("CancelButton");
+                    var delete = (Button)prompt.FindName("ActionButton");
+                    Require(prompt.Title == "确认删除" && prompt.Owner == main && cancel.IsDefault && !delete.IsDefault,
+                        "The deletion prompt is modal to the library and defaults to cancellation");
+                    cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                finally
+                {
+                    if (prompt.IsVisible) prompt.Close();
+                }
+            }, DispatcherPriority.ApplicationIdle);
+            var deletion = vm.DeleteFileCommand.ExecuteAsync(record);
+            PumpUntil(() => deletion.IsCompleted);
+            deletion.GetAwaiter().GetResult();
+            cancelDeletion.GetAwaiter().GetResult();
+            Require(File.Exists(Path.Combine(root, record.RelativePath)), "Cancelling deletion preserves the file");
+
             var realized = Enumerable.Range(0, list.Items.Count).Count(i => list.ItemContainerGenerator.ContainerFromIndex(i) != null);
             Require(realized > 0 && realized < 100, $"Tile virtualization realized {realized}/100 containers");
             list.ScrollIntoView(list.Items[99]); PumpUntil(() => list.ItemContainerGenerator.ContainerFromIndex(99) != null);
             Require(list.ItemContainerGenerator.ContainerFromIndex(0) == null, "Offscreen tiles are recycled");
             vm.IsListView = true; main.UpdateLayout();
-            var columns = ((DataGrid)main.FindName("FilesDataGrid")).Columns;
+            var grid = (DataGrid)main.FindName("FilesDataGrid");
+            grid.SelectedItem = grid.Items[0];
+            CheckFileMenu(grid, application);
+            var columns = grid.Columns;
             Require(columns.Any(c => Equals(c.Header, "大小")) && columns.Any(c => Equals(c.Header, "文件类型")), "Separate size and file-type columns");
             Require(vm.Files.All(f => f.FileType == "TXT"), "Uppercase file type without leading dot");
             vm.NextPageCommand.Execute(null); PumpUntil(() => vm.CurrentPage == 2 && !vm.IsLoading);
@@ -126,7 +160,7 @@ internal static class Program
 
             main.Close();
             provider.GetRequiredService<LibraryMonitorService>().StopAsync().GetAwaiter().GetResult();
-            Console.WriteLine($"PASS WPF smoke: virtualization ({realized}/100), scrolling, list extensions, paging, search/clear, corrupt-thumbnail fallback, import, settings switch and close, shutdown.");
+            Console.WriteLine($"PASS WPF smoke: file menus, delete cancellation, virtualization ({realized}/100), scrolling, list extensions, paging, search/clear, corrupt-thumbnail fallback, import, settings switch and close, shutdown.");
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
@@ -137,6 +171,31 @@ internal static class Program
             provider?.Dispose();
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             if (Path.GetFullPath(root).StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase)) Directory.Delete(root, true);
+        }
+    }
+
+    private static void CheckFileMenu(FrameworkElement target, Application application)
+    {
+        var menu = target.ContextMenu;
+        menu.PlacementTarget = target;
+        menu.IsOpen = true;
+        try
+        {
+            PumpUntil(() => menu.IsVisible && menu.ActualWidth > 0);
+            Require(menu.Style == application.FindResource("FileContextMenu"), "File menu uses the shared popup style");
+            var items = menu.Items.Cast<MenuItem>().Where(item => item.IsVisible).ToList();
+            Require(items.Any(item => item.Style == application.FindResource("FileMenuItem")), "Plain file menu items use the shared style");
+            Require(items.Count(item => Equals(item.Header, "删除文件")) == 1,
+                "Only the applicable deletion action is shown");
+            var delete = items.Single(item => Equals(item.Header, "删除文件"));
+            Require(Equals(((SolidColorBrush)delete.Foreground).Color, ((SolidColorBrush)application.FindResource("DangerBrush")).Color),
+                $"The deletion action uses the danger foreground (actual: {delete.Foreground})");
+            if (target is MaterialDesignThemes.Wpf.Card)
+                Require(ReferenceEquals(delete.CommandParameter, target.DataContext), "The card menu acts on the file under the pointer");
+        }
+        finally
+        {
+            menu.IsOpen = false;
         }
     }
 

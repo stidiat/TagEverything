@@ -68,7 +68,7 @@ namespace TagEverything.UI.Views
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"解析文件失败: {ex.Message}");
+                PromptWindow.ShowError(ex.Message, "解析文件失败", this);
                 Close();
             }
         }
@@ -161,7 +161,7 @@ namespace TagEverything.UI.Views
             {
                 ImportError = ex;
                 SaveStatus.Text = "导入失败，可重试。";
-                MessageBox.Show($"导入失败：{ex.Message}");
+                PromptWindow.ShowError(ex.Message, "导入失败", this);
             }
             finally
             {

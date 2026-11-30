@@ -119,7 +119,7 @@ namespace TagEverything.UI.ViewModels
                 App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ShellPreviewService>().ClearCache();
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-            catch (Exception ex) { if (!_disposed) MessageBox.Show($"重新核对库失败：{ex.Message}"); }
+            catch (Exception ex) { if (!_disposed) PromptWindow.ShowError(ex.Message, "重新核对库失败"); }
             finally { _refreshCts = null; await LoadFilesAsync(); }
         }
 
@@ -273,11 +273,7 @@ namespace TagEverything.UI.ViewModels
                 await App.Current.Dispatcher.InvokeAsync(() =>
                 {
                     if (token.IsCancellationRequested || _disposed) return;
-                    MessageBox.Show(
-                        $"加载文件失败: {ex.Message}",
-                        "错误",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Error);
+                    PromptWindow.ShowError(ex.Message, "加载文件失败");
                 });
             }
             finally
@@ -328,7 +324,7 @@ namespace TagEverything.UI.ViewModels
             if (record == null) return;
             if (record.IsMissing)
             {
-                MessageBox.Show("文件缺失。可以通过右键菜单重新关联。", "打开失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                PromptWindow.ShowWarning("文件缺失。可以通过右键菜单重新关联。", "打开失败");
                 return;
             }
 
@@ -337,7 +333,7 @@ namespace TagEverything.UI.ViewModels
                 var fullPath = _fileManagementService.GetLibraryFilePath(record.RelativePath);
                 if (!File.Exists(fullPath))
                 {
-                    MessageBox.Show("文件已不存在。", "打开失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    PromptWindow.ShowWarning("文件已不存在。", "打开失败");
                     return;
                 }
 
@@ -345,7 +341,7 @@ namespace TagEverything.UI.ViewModels
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"无法打开文件: {ex.Message}", "打开失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                PromptWindow.ShowError(ex.Message, "打开失败");
             }
         }
 
@@ -369,7 +365,7 @@ namespace TagEverything.UI.ViewModels
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"重新关联失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                PromptWindow.ShowError(ex.Message, "重新关联失败");
             }
             await LoadFilesAsync();
         }
@@ -421,7 +417,7 @@ namespace TagEverything.UI.ViewModels
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"批量修改标签失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                PromptWindow.ShowError(ex.Message, "批量修改标签失败");
             }
         }
 
@@ -431,12 +427,11 @@ namespace TagEverything.UI.ViewModels
             if (record == null) return;
 
             var prompt = record.IsMissing
-                ? $"确定要移除缺失文件 \"{record.OriginalName}\" 的记录及其标签关联吗？"
-                : $"确定要删除文件 \"{record.OriginalName}\" 吗？\n注意：这将同时从您的库文件夹中永久删除该文件！";
-            var result = MessageBox.Show(prompt,
-                "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-
-            if (result == MessageBoxResult.Yes)
+                ? $"缺失文件「{record.OriginalName}」的记录及其标签关联将被移除。"
+                : $"文件「{record.OriginalName}」将从库文件夹中永久删除。";
+            if (PromptWindow.ConfirmDelete(prompt,
+                record.IsMissing ? "移除缺失记录" : "确认删除",
+                record.IsMissing ? "移除记录" : "永久删除"))
             {
                 try
                 {
@@ -444,7 +439,7 @@ namespace TagEverything.UI.ViewModels
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show($"删除失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                    PromptWindow.ShowError(ex.Message, "删除失败");
                     await LoadFilesAsync();
                 }
             }
@@ -468,10 +463,9 @@ namespace TagEverything.UI.ViewModels
             var count = recordList.Count;
 
             var missing = recordList.Count(f => f.IsMissing);
-            var result = MessageBox.Show($"确定要移除这 {count} 条记录吗？\n其中 {count - missing} 个文件将永久删除，{missing} 条缺失记录将移除标签关联。",
-                "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-
-            if (result == MessageBoxResult.Yes)
+            if (PromptWindow.ConfirmDelete(
+                $"确定要移除这 {count} 条记录吗？\n其中 {count - missing} 个文件将永久删除，{missing} 条缺失记录将移除标签关联。",
+                "确认批量删除", missing == count ? "移除记录" : "确认删除"))
             {
                 try
                 {
@@ -479,7 +473,7 @@ namespace TagEverything.UI.ViewModels
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show($"批量删除失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                    PromptWindow.ShowError(ex.Message, "批量删除失败");
                     await LoadFilesAsync();
                 }
             }
@@ -513,7 +507,7 @@ namespace TagEverything.UI.ViewModels
             App.Current.Dispatcher.InvokeAsync(() =>
             {
                 if (!_disposed)
-                    MessageBox.Show($"{e.Operation}失败: {e.Exception.Message}", "库监控错误", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    PromptWindow.ShowWarning($"{e.Operation}失败：{e.Exception.Message}", "库监控错误");
             });
         }
 
