@@ -1,6 +1,5 @@
 using System.IO;
 using System.Diagnostics;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -64,7 +63,7 @@ public sealed class ShellPreviewService : IDisposable
         {
             process.StartInfo = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
             if (string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath), "dotnet", StringComparison.OrdinalIgnoreCase))
-                process.StartInfo.ArgumentList.Add(Assembly.GetEntryAssembly()!.Location);
+                process.StartInfo.ArgumentList.Add(Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
             foreach (var argument in new[] { "--shell-preview", path, output }) process.StartInfo.ArgumentList.Add(argument);
             process.Start();
             using var stop = token.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { } });
