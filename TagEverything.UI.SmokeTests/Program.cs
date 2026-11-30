@@ -425,6 +425,11 @@ internal static class Program
             finally { dismissPreview.Stop(); }
             if (previewError != null) throw previewError;
             Require(previewChecked && !settingsWindow.PathChanged, "Canceling the restore preview leaves the library unchanged");
+            // Capture and select the old row before switching: the monitor may refresh the empty new library immediately.
+            Reload(vm);
+            var previousRow = vm.Files[0];
+            grid.SelectedItem = previousRow;
+            Require(vm.SelectedFilesCount == 1, "Library-switch test starts with a selected row from the old library");
             // Use the same switch routine as the folder picker without opening the native dialog.
             var switchLibrary = typeof(SettingsWindow).GetMethod("SwitchLibraryAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
             Task switching;
@@ -441,8 +446,6 @@ internal static class Program
             Descendants<Button>(settingsWindow).Single(button => Equals(button.Content, "关闭"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Require(settingsClosed, "Settings close after switching the library path");
-            var previousRow = vm.Files[0];
-            grid.SelectedItem = previousRow;
             using (var db = new LibraryDbContext(newLibrary))
             {
                 File.WriteAllText(Path.Combine(newLibrary, "switched.txt"), "switched");
