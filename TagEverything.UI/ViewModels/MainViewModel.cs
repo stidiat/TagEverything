@@ -20,8 +20,14 @@ namespace TagEverything.UI.ViewModels
 {
     public class TagSummary
     {
+        public int Id { get; set; }
         public string Name { get; set; } = string.Empty;
         public int Count { get; set; }
+    }
+
+    public sealed class FileListUpdateEventArgs(bool preserveViewState) : EventArgs
+    {
+        public bool PreserveViewState { get; } = preserveViewState;
     }
 
     public partial class MainViewModel : ObservableObject, IDisposable
@@ -30,14 +36,36 @@ namespace TagEverything.UI.ViewModels
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly LibraryMonitorService _monitorService;
         private readonly FileManagementService _fileManagementService;
+        private readonly LibraryMaintenanceService _maintenance;
+        private readonly TagSummaryService _tagSummaries;
         private CancellationTokenSource? _searchCts;
         private CancellationTokenSource? _loadCts;
         private CancellationTokenSource? _refreshCts;
+        [ObservableProperty]
+        [NotifyCanExecuteChangedFor(nameof(OpenSettingsCommand), nameof(OpenTagManagerCommand), nameof(OpenRecycleCommand), nameof(RefreshCommand), nameof(DeepRefreshCommand))]
+        private bool _isReconciling;
+        [ObservableProperty] private string _scanStatus = string.Empty;
+        [ObservableProperty] private double _scanProgress;
         private bool _disposed;
+        private sealed record CatalogView(string Root, string Text, string Tags, int Page, FileSortField Sort, bool Descending, FileSearchOptions Filters);
+        private CatalogView? _loadedView;
+        public FileSortField SortField { get; private set; } = FileSortField.AddedAt;
+        public bool SortDescending { get; private set; } = true;
+        public event EventHandler<FileListUpdateEventArgs>? FilesUpdating;
+        public event EventHandler<FileListUpdateEventArgs>? FilesUpdated;
+
+        public async Task SortFilesAsync(FileSortField field, bool descending)
+        {
+            SortField = field;
+            SortDescending = descending;
+            CurrentPage = 1;
+            _searchCts?.Cancel();
+            await LoadFilesAsync();
+        }
         [ObservableProperty]
         private int _untrackedFilesCount;
         [ObservableProperty]
-        [NotifyCanExecuteChangedFor(nameof(OpenSettingsCommand), nameof(RefreshCommand))]
+        [NotifyCanExecuteChangedFor(nameof(OpenSettingsCommand), nameof(OpenTagManagerCommand), nameof(OpenRecycleCommand), nameof(RefreshCommand), nameof(DeepRefreshCommand))]
         private bool _isImporting;
         [ObservableProperty]
         private int _failedImportsCount;
@@ -96,37 +124,60 @@ namespace TagEverything.UI.ViewModels
         private int _totalFiles;
 
         [ObservableProperty]
-        [NotifyCanExecuteChangedFor(nameof(PreviousPageCommand), nameof(NextPageCommand), nameof(RefreshCommand))]
+        [NotifyCanExecuteChangedFor(nameof(PreviousPageCommand), nameof(NextPageCommand), nameof(RefreshCommand), nameof(DeepRefreshCommand))]
         private bool _isLoading;
 
-        public bool HasFilters => SearchTags.Count > 0 || !string.IsNullOrWhiteSpace(SearchQuery);
+        public bool HasFilters => SearchTags.Count > 0 || !string.IsNullOrWhiteSpace(SearchQuery) || _advancedFilters.HasFilters;
         private bool CanPreviousPage() => !IsLoading && CurrentPage > 1;
         private bool CanNextPage() => !IsLoading && CurrentPage < TotalPages;
-        private bool CanRefresh() => !IsLoading && !IsImporting;
-        private bool CanOpenSettings() => !IsImporting;
+        private bool CanRefresh() => !IsLoading && !IsImporting && !IsReconciling;
+        private bool CanOpenSettings() => !IsImporting && !IsReconciling;
 
         [RelayCommand(CanExecute = nameof(CanRefresh))]
-        private async Task RefreshAsync()
+        private Task RefreshAsync() => ReconcileLibraryAsync(false);
+
+        [RelayCommand(CanExecute = nameof(CanRefresh))]
+        private Task DeepRefreshAsync() => ReconcileLibraryAsync(true);
+
+        [RelayCommand]
+        private void CancelScan() => _refreshCts?.Cancel();
+
+        private async Task ReconcileLibraryAsync(bool deep)
         {
             IsLoading = true;
+            IsReconciling = true;
+            ScanProgress = 0;
+            ScanStatus = deep ? "准备深度核对" : "准备检查文件变化";
             using var cancellation = new CancellationTokenSource();
             _refreshCts = cancellation;
             try
             {
-                await _monitorService.ReconcileAsync(cancellation.Token);
+                var progress = new Progress<LibraryScanProgress>(p =>
+                {
+                    if (_refreshCts != cancellation) return;
+                    ScanStatus = p.Total == 0 ? p.Stage : $"{p.Stage} {p.Completed}/{p.Total} · {p.FileName}";
+                    ScanProgress = p.Percent;
+                });
+                await _monitorService.ReconcileAsync(deep, progress, cancellation.Token);
                 UntrackedFilesCount = _monitorService.UntrackedFiles.Count;
-                App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ThumbnailStoreService>().ClearCache();
-                App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ShellPreviewService>().ClearCache();
+                if (deep)
+                {
+                    App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ThumbnailStoreService>().ClearCache();
+                    App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ShellPreviewService>().ClearCache();
+                }
+                else App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ShellPreviewService>().RefreshVisible();
             }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { ScanStatus = "已取消核对"; }
             catch (Exception ex) { if (!_disposed) PromptWindow.ShowError(ex.Message, "重新核对库失败"); }
-            finally { _refreshCts = null; await LoadFilesAsync(); }
+            finally { _refreshCts = null; IsReconciling = false; await LoadFilesAsync(); }
         }
 
         [RelayCommand]
         private async Task ClearFiltersAsync()
         {
             SearchTags.Clear();
+            _advancedFilters = new(); ExtensionFilter = "全部类型"; MinimumSizeMb = MaximumSizeMb = "";
+            CreatedFrom = CreatedThrough = null; FilterError = ""; OnPropertyChanged(nameof(HasFilters));
             SearchQuery = string.Empty;
             _searchCts?.Cancel();
             CurrentPage = 1;
@@ -140,12 +191,17 @@ namespace TagEverything.UI.ViewModels
         public MainViewModel(
             IServiceScopeFactory scopeFactory,
             LibraryMonitorService monitorService,
-            FileManagementService fileManagementService)
+            FileManagementService fileManagementService, LibraryMaintenanceService maintenance, TagSummaryService tagSummaries)
         {
             _scopeFactory = scopeFactory;
             _monitorService = monitorService;
             UntrackedFilesCount = monitorService.UntrackedFiles.Count;
             _fileManagementService = fileManagementService;
+            _tagSummaries = tagSummaries;
+            RestoreViewSettings();
+            _maintenance = maintenance;
+            _maintenance.Error += OnMonitoringError;
+            _maintenance.Start(App.Settings.Current.LibraryPath);
             SearchTags.CollectionChanged += OnSearchTagsChanged;
             _monitorService.LibraryChanged += OnLibraryChanged;
             _monitorService.MonitoringError += OnMonitoringError;
@@ -218,21 +274,20 @@ namespace TagEverything.UI.ViewModels
             var selectedTags = SearchTags.ToList();
             var searchQuery = SearchQuery;
             var requestedPage = Math.Max(1, CurrentPage);
+            var root = App.Settings.Current.LibraryPath;
+            var sortField = SortField;
+            var sortDescending = SortDescending;
+            var filters = _advancedFilters;
 
             try
             {
                 using var scope = _scopeFactory.CreateScope();
                 var dbContext = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
 
-                var summaries = await dbContext.Tags
-                    .AsNoTracking()
-                    .Where(t => t.Files.Any())
-                    .Select(t => new TagSummary { Name = t.Name, Count = t.Files.Count })
-                    .OrderByDescending(t => t.Count)
-                    .ThenBy(t => t.Name)
-                    .ToListAsync(token);
+                var summaries = await _tagSummaries.ReadAsync(root, token);
 
-                var result = await new FileCatalogService().LoadPageAsync(dbContext, searchQuery, selectedTags, requestedPage, PageSize, token);
+                var result = await new FileCatalogService().LoadPageAsync(dbContext, searchQuery, selectedTags, requestedPage, PageSize, token,
+                    sortField, sortDescending, filters);
                 var files = result.Files;
                 var page = result.Page;
                 var totalPages = result.TotalPages;
@@ -245,7 +300,7 @@ namespace TagEverything.UI.ViewModels
                     AvailableTags.Clear();
                     foreach (var summary in summaries)
                     {
-                        AvailableTags.Add(summary);
+                        AvailableTags.Add(new TagSummary { Id = summary.Id, Name = summary.Name, Count = summary.Count });
                     }
 
                     CurrentPage = page;
@@ -253,13 +308,37 @@ namespace TagEverything.UI.ViewModels
                     TotalFiles = totalFiles;
                     OnPropertyChanged(nameof(PageStatus));
 
-                    SelectedFile = null;
-                    SelectedFilesCount = 0;
-                    Files.Clear();
-                    foreach (var file in files)
+                    var view = new CatalogView(root, searchQuery,
+                        System.Text.Json.JsonSerializer.Serialize(selectedTags.OrderBy(t => t, StringComparer.OrdinalIgnoreCase)),
+                        page, sortField, sortDescending, filters);
+                    var preserve = _loadedView == view;
+                    var selectedIds = preserve ? Files.Where(f => f.IsSelected).Select(f => f.Id).ToHashSet() : new HashSet<int>();
+                    var selectedId = preserve ? SelectedFile?.Id : null;
+                    var update = new FileListUpdateEventArgs(preserve);
+                    FilesUpdating?.Invoke(this, update);
+                    try
                     {
-                        Files.Add(file);
+                        var existing = preserve ? Files.ToDictionary(f => f.Id) : new Dictionary<int, FileRecord>();
+                        var incomingIds = files.Select(f => f.Id).ToHashSet();
+                        for (var i = Files.Count - 1; i >= 0; i--)
+                            if (!preserve || !incomingIds.Contains(Files[i].Id)) Files.RemoveAt(i);
+                        for (var i = 0; i < files.Count; i++)
+                        {
+                            var fresh = files[i];
+                            if (existing.TryGetValue(fresh.Id, out var retained))
+                            {
+                                retained.UpdateFrom(fresh);
+                                var previousIndex = Files.IndexOf(retained);
+                                if (previousIndex != i) Files.Move(previousIndex, i);
+                            }
+                            else Files.Insert(i, fresh);
+                        }
+                        foreach (var file in Files) file.IsSelected = selectedIds.Contains(file.Id);
+                        SelectedFile = Files.FirstOrDefault(f => f.Id == selectedId);
+                        SelectedFilesCount = Files.Count(f => f.IsSelected);
+                        _loadedView = view;
                     }
+                    finally { FilesUpdated?.Invoke(this, update); }
 
                     UpdateFilteredAvailableTags();
                 });
@@ -314,7 +393,20 @@ namespace TagEverything.UI.ViewModels
             
             if (settingsWindow.PathChanged)
             {
+                _loadedView = null;
                 await ClearFiltersAsync();
+            }
+        }
+
+        [RelayCommand(CanExecute = nameof(CanOpenSettings))]
+        private async Task OpenRecycleAsync()
+        {
+            var window = new RecycleWindow { Owner = Application.Current.MainWindow };
+            window.ShowDialog();
+            if (window.Changed)
+            {
+                _monitorService.RequestRefresh();
+                await LoadFilesAsync();
             }
         }
 
@@ -428,10 +520,10 @@ namespace TagEverything.UI.ViewModels
 
             var prompt = record.IsMissing
                 ? $"缺失文件「{record.OriginalName}」的记录及其标签关联将被移除。"
-                : $"文件「{record.OriginalName}」将从库文件夹中永久删除。";
+                : $"文件「{record.OriginalName}」将移至回收区，30 天内可恢复文件和标签。";
             if (PromptWindow.ConfirmDelete(prompt,
                 record.IsMissing ? "移除缺失记录" : "确认删除",
-                record.IsMissing ? "移除记录" : "永久删除"))
+                record.IsMissing ? "移除记录" : "移至回收区"))
             {
                 try
                 {
@@ -451,7 +543,7 @@ namespace TagEverything.UI.ViewModels
             if (param is IEnumerable<FileRecord> collection)
             {
                 // Card view passes the complete Files collection; DataGrid passes only
-                // SelectedItems and does not mirror selection into FileRecord.IsSelected.
+                // SelectedItems can be supplied independently of the card selection.
                 records = ReferenceEquals(param, Files)
                     ? collection.Where(f => f.IsSelected).ToList()
                     : collection.ToList();
@@ -464,7 +556,7 @@ namespace TagEverything.UI.ViewModels
 
             var missing = recordList.Count(f => f.IsMissing);
             if (PromptWindow.ConfirmDelete(
-                $"确定要移除这 {count} 条记录吗？\n其中 {count - missing} 个文件将永久删除，{missing} 条缺失记录将移除标签关联。",
+                $"确定要移除这 {count} 条记录吗？\n其中 {count - missing} 个文件将移至回收区，{missing} 条缺失记录将移除标签关联。30 天内可恢复。",
                 "确认批量删除", missing == count ? "移除记录" : "确认删除"))
             {
                 try
@@ -518,6 +610,7 @@ namespace TagEverything.UI.ViewModels
             SearchTags.CollectionChanged -= OnSearchTagsChanged;
             _monitorService.LibraryChanged -= OnLibraryChanged;
             _monitorService.MonitoringError -= OnMonitoringError;
+            _maintenance.Error -= OnMonitoringError;
             _searchCts?.Cancel();
             _loadCts?.Cancel();
             _refreshCts?.Cancel();

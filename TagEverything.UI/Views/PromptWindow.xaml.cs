@@ -51,6 +51,7 @@ internal partial class PromptWindow : Window
 
     private static bool ShowPrompt(string message, string title, Tone tone, Window? owner = null, string? confirmLabel = null)
     {
+        if (tone is Tone.Error or Tone.Warning) System.Diagnostics.Trace.TraceWarning($"{title}: {message}");
         var app = Application.Current;
         owner ??= app.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive) ?? app.MainWindow;
         var prompt = new PromptWindow(message, title, tone, confirmLabel);

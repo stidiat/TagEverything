@@ -1,11 +1,15 @@
-﻿[Setup]
+﻿#ifndef MyAppVersion
+  #define MyAppVersion "1.2.3"
+#endif
+
+[Setup]
 AppName=TagEverything
-AppVersion=1.2.2
+AppVersion={#MyAppVersion}
 AppVerName=TagEverything
 DefaultDirName={autopf}\TagEverything
 DefaultGroupName=TagEverything
 OutputDir=.\Installer
-OutputBaseFilename=TagEverything_Setup
+OutputBaseFilename=TagEverything-V{#MyAppVersion}-Win-x64
 SetupIconFile=TagEverything.UI\Assets\TagEverything.ico
 UninstallDisplayIcon={app}\bin\TagEverything.ico
 Compression=lzma

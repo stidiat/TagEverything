@@ -8,6 +8,9 @@ namespace TagEverything.Core.Data
 {
     public class LibraryDbContext : DbContext
     {
+        public const string DurationSql = "CASE WHEN json_valid(MetadataJson) THEN CASE WHEN json_type(MetadataJson, '$.Duration') IN ('integer','real') AND CAST(json_extract(MetadataJson, '$.Duration') AS REAL) > 0 THEN CAST(json_extract(MetadataJson, '$.Duration') AS REAL) ELSE NULL END ELSE NULL END";
+        public const string VisualSql = "CASE WHEN PHash <> 0 THEN 1 WHEN json_valid(MetadataJson) THEN CASE WHEN json_array_length(MetadataJson, '$.DHashes') > 0 THEN 1 ELSE 0 END ELSE 0 END";
+        public const string HashesSql = "CASE WHEN json_valid(MetadataJson) THEN CASE WHEN json_type(MetadataJson, '$.DHashes') = 'array' THEN json_extract(MetadataJson, '$.DHashes') ELSE NULL END ELSE NULL END";
         public DbSet<FileRecord> Files { get; set; } = null!;
         public DbSet<Tag> Tags { get; set; } = null!;
 
@@ -52,6 +55,14 @@ namespace TagEverything.Core.Data
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
+            modelBuilder.Entity<FileRecord>().Property(f => f.MediaDurationSeconds).HasComputedColumnSql(DurationSql, false);
+            modelBuilder.Entity<FileRecord>().Property(f => f.HasVisualFeatures).HasComputedColumnSql(VisualSql, false);
+            modelBuilder.Entity<FileRecord>().Property(f => f.VisualHashesJson).HasComputedColumnSql(HashesSql, false);
+            modelBuilder.Entity<FileRecord>().HasIndex(f => new { f.AddedAt, f.Id });
+            modelBuilder.Entity<FileRecord>().HasIndex(f => new { f.Size, f.Id });
+            modelBuilder.Entity<FileRecord>().HasIndex(f => f.FileIdentity);
+            modelBuilder.Entity<FileRecord>().HasIndex(f => new { f.FileCreationTime, f.Id });
+            modelBuilder.Entity<FileRecord>().HasIndex(f => new { f.IsMissing, f.IsVideo, f.HasVisualFeatures, f.MediaDurationSeconds });
             modelBuilder.Entity<FileRecord>()
                 .HasIndex(f => f.Hash);
 

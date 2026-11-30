@@ -7,11 +7,12 @@ using TagEverything.Core.Models;
 namespace TagEverything.Core.Services;
 
 public sealed record OperationFile(int RecordId, string RelativePath, string StagedName, string Hash, string? FileIdentity = null);
-public sealed record LibraryOperation(string Kind, List<OperationFile> Files);
+public sealed record LibraryOperation(string Kind, List<OperationFile> Files,
+    List<DeletedFileRecord>? Records = null, DateTime? DeletedAtUtc = null, string? RecycleId = null);
 public sealed record OperationProgress(string Stage, double Percent);
 
 /// <summary>Journaled file/database operations. All paths in journals are validated on recovery.</summary>
-public sealed class LibraryOperationsService
+public sealed partial class LibraryOperationsService
 {
     private readonly Func<string, LibraryDbContext> _contextFactory;
     public LibraryOperationsService() : this(root => new LibraryDbContext(root)) { }
@@ -130,7 +131,14 @@ public sealed class LibraryOperationsService
         foreach (var item in items) LibraryPaths.Resolve(root, item.RelativePath, contentOnly: true);
         var trash = LibraryPaths.Internal(root, ".trash");
         using var trashDirectory = LibraryPaths.HoldDirectory(root, trash, create: true);
-        var journal = WriteJournal(root, new("delete", items));
+        var deletedRecords = await db.Files.AsNoTracking().Include(f => f.Tags).Where(f => ids.Contains(f.Id)).ToListAsync(token);
+        var snapshots = deletedRecords.Select(f =>
+        {
+            var tags = f.Tags.Select(t => t.Name).ToList();
+            f.Tags = [];
+            return new DeletedFileRecord(f, tags);
+        }).ToList();
+        var journal = WriteJournal(root, new("delete", items, snapshots, DateTime.UtcNow, Guid.NewGuid().ToString("N")));
         try
         {
             foreach (var item in items)
@@ -209,7 +217,15 @@ public sealed class LibraryOperationsService
         // Unknown staged data is retained, never silently discarded.
         var trash = LibraryPaths.Internal(root, ".trash");
         if (!Directory.EnumerateFiles(directory, "*.json").Any() && Directory.Exists(trash))
-            foreach (var file in Directory.EnumerateFiles(trash)) { Preserve(root, file); messages.Add("未知暂存文件已保留到 recovered。"); }
+        {
+            try
+            {
+                var retained = (await ReadRecycleSummariesAsync(root, token, includeFiles: true)).SelectMany(o => o.Files).Select(f => f.StagedName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var file in Directory.EnumerateFiles(trash).Where(f => !retained.Contains(Path.GetFileName(f))))
+                { Preserve(root, file); messages.Add("未知暂存文件已保留到 recovered。"); }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { messages.Add("回收区清单待检查，已保留暂存文件：" + ex.Message); }
+        }
         if (!Directory.EnumerateFiles(directory, "*.json").Any())
             foreach (var partial in Directory.EnumerateFiles(directory, "*.partial")) { Preserve(root, partial); messages.Add("未知导入暂存已保留到 recovered。"); }
         return messages;
@@ -234,13 +250,30 @@ public sealed class LibraryOperationsService
         var operation = await JsonSerializer.DeserializeAsync<LibraryOperation>(input, cancellationToken: token)
             ?? throw new IOException("操作日志为空。");
         input.Dispose();
-        if (operation.Kind is not ("import" or "delete" or "register")) throw new IOException("未知操作日志类型。");
+        if (operation.Kind is not ("import" or "delete" or "register" or "restore")) throw new IOException("未知操作日志类型。");
+        if (operation.Kind == "restore")
+        {
+            await RecoverRestoreAsync(root, operation, token);
+            File.Delete(safeJournal);
+            return;
+        }
         if (operation.Kind == "register") { File.Delete(safeJournal); return; }
         var entries = operation.Files.Select(item => (
             Item: item,
             Path: LibraryPaths.Resolve(root, item.RelativePath, contentOnly: true),
             Staged: StagedPath(root, item, operation.Kind))).ToList();
         await using var db = _contextFactory(root);
+        if (operation.Kind == "delete" && operation.Records != null)
+        {
+            ValidateRecycleOperation(root, operation);
+            var ids = operation.Records.Select(r => r.File.Id).ToList();
+            if (!await db.Files.AnyAsync(f => ids.Contains(f.Id), token))
+            {
+                WriteRecycleManifest(root, operation);
+                File.Delete(safeJournal);
+                return;
+            }
+        }
         foreach (var (item, path, staged) in entries)
         {
             if (operation.Kind == "import")

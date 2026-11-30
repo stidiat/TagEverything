@@ -10,6 +10,8 @@ namespace TagEverything.UI.Views
     public partial class SettingsWindow : Window, INotifyPropertyChanged
     {
         private bool _switching;
+        private CancellationTokenSource? _maintenanceStop;
+        private bool _canCancel;
         public bool PathChanged { get; private set; } = false;
         public int SimilarityThreshold
         {
@@ -50,6 +52,7 @@ namespace TagEverything.UI.Views
         private async Task SwitchLibraryAsync(string destination)
         {
             _switching = true;
+            SettingsBody.IsEnabled = false;
             ChangePathButton.IsEnabled = false;
             try
             {
@@ -63,6 +66,7 @@ namespace TagEverything.UI.Views
                         App.Settings.Save();
                         fileService.UpdateLibraryRoot(path);
                         monitorService.UpdatePath(path);
+                        App.ServiceProvider.GetRequiredService<LibraryMaintenanceService>().Start(path);
                     });
                 PathChanged = true;
                 if (recovery.Count > 0) PromptWindow.ShowInfo(string.Join("\n", recovery), "库恢复报告", this);
@@ -74,15 +78,115 @@ namespace TagEverything.UI.Views
             finally
             {
                 _switching = false;
+                SettingsBody.IsEnabled = true;
                 ChangePathButton.IsEnabled = true;
             }
         }
 
         private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
+        private async void Backup_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog { Title = "保存库备份", Filter = "TagEverything 备份|*.tagbackup", FileName = $"TagEverything-{DateTime.Now:yyyyMMdd-HHmmss}.tagbackup" };
+            if (dialog.ShowDialog(this) == true)
+                await RunBackupOperationAsync(async (token, progress) => { await new LibraryBackupService().CreateAsync(LibraryPath, dialog.FileName, token, progress); return "备份已保存：" + dialog.FileName; });
+        }
+
+        private async void ExportTags_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog { Title = "导出文件与标签清单", Filter = "JSON 标签清单|*.json", FileName = $"TagEverything-tags-{DateTime.Now:yyyyMMdd-HHmmss}.json" };
+            if (dialog.ShowDialog(this) == true)
+                await RunBackupOperationAsync(async (token, _) => { await new LibraryBackupService().ExportTagsAsync(LibraryPath, dialog.FileName, token); return "标签清单已保存：" + dialog.FileName; });
+        }
+
+        private async void RestoreBackup_Click(object sender, RoutedEventArgs e)
+        {
+            if (_switching) return;
+            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "选择库备份", Filter = "TagEverything 备份|*.tagbackup" };
+            if (dialog.ShowDialog(this) != true) return;
+            await RestoreBackupAsync(dialog.FileName);
+        }
+
+        private async Task RestoreBackupAsync(string archivePath)
+        {
+            if (_switching) return;
+            BackupRestorePreview preview;
+            using var previewStop = new CancellationTokenSource();
+            var previewProgress = BeginMaintenance(previewStop);
+            try { preview = await new LibraryBackupService().PreviewRestoreAsync(LibraryPath, archivePath, previewStop.Token, previewProgress); }
+            catch (OperationCanceledException) when (previewStop.IsCancellationRequested) { MaintenanceStatus.Text = "已取消核验，库内容保持原样。"; return; }
+            catch (Exception ex)
+            {
+                MaintenanceStatus.Text = "无法读取备份：" + ex.Message;
+                PromptWindow.ShowError(ex.Message, "备份预览失败", this);
+                return;
+            }
+            finally { EndMaintenance(); }
+            var message = $"备份时间：{preview.Manifest.CreatedAtUtc.ToLocalTime():g}\n来源库：{preview.Manifest.LibraryPath}\n\n" +
+                $"共 {preview.TotalFiles} 条记录\n内容匹配 {preview.MatchingFiles} 条，内容不同 {preview.DifferentFiles} 条\n文件缺失 {preview.MissingFiles} 条，无法核验 {preview.UnavailableFiles} 条\n\n" +
+                "只有内容匹配的文件会建立关联，其余保留为缺失记录。确认时会再次核验。当前文件记录和标签将替换为备份内容，实际文件和回收区保持原样；操作前会自动备份当前数据库。";
+            if (!PromptWindow.ConfirmDelete(message, "恢复库备份", "恢复备份"))
+            { MaintenanceStatus.Text = "已取消恢复备份。"; return; }
+            await RunBackupOperationAsync(async (token, progress) =>
+            {
+                var previous = await new LibraryBackupService().RestoreAsync(LibraryPath, archivePath, token, progress);
+                App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ThumbnailStoreService>().ClearCache();
+                App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ShellPreviewService>().ClearCache();
+                App.ServiceProvider.GetRequiredService<LibraryMonitorService>().RequestRefresh();
+                PathChanged = true;
+                return "已恢复备份。恢复前的自动备份：" + previous;
+            });
+        }
+
+        private Task RunMaintenanceAsync(Func<Task<string>> action) => RunBackupOperationAsync((_, _) => action());
+
+        private IProgress<BackupProgress> BeginMaintenance(CancellationTokenSource stop)
+        {
+            _switching = true; SettingsBody.IsEnabled = false; _maintenanceStop = stop; _canCancel = true;
+            MaintenanceStatus.Text = "正在准备…";
+            MaintenanceProgress.Visibility = CancelMaintenanceButton.Visibility = Visibility.Visible;
+            MaintenanceProgress.IsIndeterminate = true; CancelMaintenanceButton.IsEnabled = true;
+            return new Progress<BackupProgress>(p =>
+            {
+                if (!ReferenceEquals(_maintenanceStop, stop)) return;
+                _canCancel = p.CanCancel;
+                CancelMaintenanceButton.IsEnabled = p.CanCancel && !stop.IsCancellationRequested;
+                MaintenanceProgress.IsIndeterminate = false; MaintenanceProgress.Value = p.Percent;
+                MaintenanceStatus.Text = p.Stage + (p.Detail == null ? "" : "\n" + p.Detail);
+            });
+        }
+
+        private void EndMaintenance()
+        {
+            _maintenanceStop = null; _canCancel = false; _switching = false; SettingsBody.IsEnabled = true;
+            MaintenanceProgress.Visibility = CancelMaintenanceButton.Visibility = Visibility.Collapsed;
+        }
+
+        private void CancelMaintenance_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_canCancel || _maintenanceStop == null) return;
+            _maintenanceStop.Cancel(); CancelMaintenanceButton.IsEnabled = false;
+            MaintenanceStatus.Text = "正在取消并清理临时文件…";
+        }
+
+        private async Task RunBackupOperationAsync(Func<CancellationToken, IProgress<BackupProgress>, Task<string>> action)
+        {
+            if (_switching) return;
+            using var stop = new CancellationTokenSource();
+            var progress = BeginMaintenance(stop);
+            try { MaintenanceStatus.Text = await action(stop.Token, progress); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { MaintenanceStatus.Text = "操作已取消。"; }
+            catch (Exception ex) { MaintenanceStatus.Text = "操作失败：" + ex.Message; PromptWindow.ShowError(ex.Message, "备份与迁移", this); }
+            finally { EndMaintenance(); }
+        }
+
         protected override void OnClosing(CancelEventArgs e)
         {
-            if (_switching) e.Cancel = true;
+            if (_switching)
+            {
+                e.Cancel = true;
+                if (_canCancel) CancelMaintenance_Click(this, new RoutedEventArgs());
+            }
             else
             {
                 try { App.Settings.Save(); }

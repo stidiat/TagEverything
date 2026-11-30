@@ -6,8 +6,20 @@ namespace TagEverything.Core.Services;
 public static class FileSearchService
 {
     public static IQueryable<FileRecord> ApplyFilters(
-        IQueryable<FileRecord> query, string? searchText, IEnumerable<string> selectedTags)
+        IQueryable<FileRecord> query, string? searchText, IEnumerable<string> selectedTags, FileSearchOptions? options = null)
     {
+        if (options != null)
+        {
+            if (options.Extension != null)
+            {
+                var extension = options.Extension.Trim().TrimStart('.');
+                query = query.Where(f => EF.Functions.Collate(f.FileExtension, "NOCASE") == extension);
+            }
+            if (options.MinimumBytes is long min) query = query.Where(f => f.Size >= min);
+            if (options.MaximumBytes is long max) query = query.Where(f => f.Size <= max);
+            if (options.CreatedFromUtc is DateTime from) query = query.Where(f => f.FileCreationTime >= from);
+            if (options.CreatedBeforeUtc is DateTime before) query = query.Where(f => f.FileCreationTime < before);
+        }
         foreach (var tag in selectedTags.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             query = query.Where(f => f.Tags.Any(t => EF.Functions.Collate(t.Name, "NOCASE") == tag));

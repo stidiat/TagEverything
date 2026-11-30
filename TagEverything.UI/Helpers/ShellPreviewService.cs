@@ -1,18 +1,27 @@
-using System.Collections.Concurrent;
 using System.IO;
+using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
+using TagEverything.Core.Services;
 
 namespace TagEverything.UI.Helpers;
 
 /// <summary>Retrieves Explorer previews off the UI thread. These images are display-only.</summary>
-public sealed class ShellPreviewService
+public sealed class ShellPreviewService : IDisposable
 {
-    public void ClearCache() => _cache.Clear();
-    private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly ConcurrentDictionary<string, byte[]> _cache = new(StringComparer.OrdinalIgnoreCase);
+    public event EventHandler? Invalidated;
+    public void RefreshVisible() => Invalidated?.Invoke(this, EventArgs.Empty);
+    public void ClearCache() { _cache.Clear(); RefreshVisible(); }
+    public void Dispose() => _cache.Clear();
+    private readonly SemaphoreSlim _gate = new(2, 2);
+    private readonly Func<string, CancellationToken, Task<byte[]?>> _runner;
+    private readonly TimeSpan _timeout;
+    private readonly AsyncLruCache<string, byte[]?> _cache = new(256, 32 * 1024 * 1024, (_, bytes) => bytes?.LongLength ?? 0);
+    public ShellPreviewService() : this(RunProcessAsync, TimeSpan.FromSeconds(5)) { }
+    public ShellPreviewService(Func<string, CancellationToken, Task<byte[]?>> runner, TimeSpan timeout) { _runner = runner; _timeout = timeout; }
 
     public async Task<byte[]?> GetPreviewAsync(string path, CancellationToken token = default)
     {
@@ -29,30 +38,62 @@ public sealed class ShellPreviewService
             return null;
         }
 
-        if (_cache.TryGetValue(key, out var cached)) return cached;
-        await _gate.WaitAsync(token);
+        return await _cache.GetAsync(key.ToUpperInvariant(), sharedToken => ExtractAsync(path, sharedToken), token);
+    }
+
+    private async Task<byte[]?> ExtractAsync(string path, CancellationToken token)
+    {
+        await _gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (_cache.TryGetValue(key, out cached)) return cached;
-            token.ThrowIfCancellationRequested();
-            var completion = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var worker = new Thread(() =>
-            {
-                try { completion.TrySetResult(Extract(path)); }
-                catch (Exception) { completion.TrySetResult(null); }
-            }) { IsBackground = true, Name = "Shell preview" };
-            worker.SetApartmentState(ApartmentState.STA);
-            worker.Start();
-            var bytes = await completion.Task;
-            token.ThrowIfCancellationRequested();
-            if (bytes != null)
-            {
-                if (_cache.Count >= 256) _cache.Clear();
-                _cache[key] = bytes;
-            }
-            return bytes;
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(_timeout);
+            try { return await _runner(path, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException ex) when (!token.IsCancellationRequested) { throw new PreviewTransientException("系统预览读取超时。", ex); }
         }
         finally { _gate.Release(); }
+    }
+
+    private static async Task<byte[]?> RunProcessAsync(string path, CancellationToken token)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "TagEverything-Shell-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var output = Path.Combine(directory, "preview.png");
+        using var process = new Process();
+        try
+        {
+            process.StartInfo = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+            if (string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath), "dotnet", StringComparison.OrdinalIgnoreCase))
+                process.StartInfo.ArgumentList.Add(Assembly.GetEntryAssembly()!.Location);
+            foreach (var argument in new[] { "--shell-preview", path, output }) process.StartInfo.ArgumentList.Add(argument);
+            process.Start();
+            using var stop = token.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { } });
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+            if (process.ExitCode == 1) return null;
+            if (process.ExitCode != 0 || !File.Exists(output)) throw new PreviewTransientException("系统预览进程未能完成读取。");
+            return await File.ReadAllBytesAsync(output, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            try { if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync().ConfigureAwait(false); } } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            Directory.Delete(directory, true);
+        }
+    }
+
+    public static int RunWorker(string[] args)
+    {
+        if (args.Length != 3 || args[0] != "--shell-preview") return 2;
+        var output = Path.GetFullPath(args[2]);
+        var parent = Path.GetDirectoryName(output)!;
+        if (Path.GetFileName(output) != "preview.png" || !Path.GetFileName(parent).StartsWith("TagEverything-Shell-", StringComparison.Ordinal) ||
+            !parent.StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase)) return 2;
+        try
+        {
+            var bytes = Extract(args[1]);
+            if (bytes == null) return 1;
+            using var file = new FileStream(output, FileMode.CreateNew); file.Write(bytes); return 0;
+        }
+        catch { return 3; }
     }
 
     private static byte[]? Extract(string path)
@@ -128,3 +169,5 @@ public sealed class ShellPreviewService
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr handle);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr handle);
 }
+
+public sealed class PreviewTransientException(string message, Exception? inner = null) : IOException(message, inner);

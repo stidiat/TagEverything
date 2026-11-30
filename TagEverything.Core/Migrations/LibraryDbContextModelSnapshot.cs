@@ -41,6 +41,16 @@ namespace TagEverything.Core.Migrations
                     b.Property<DateTime>("AddedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<double?>("MediaDurationSeconds")
+                        .ValueGeneratedOnAddOrUpdate().HasColumnType("REAL")
+                        .HasComputedColumnSql("CASE WHEN json_valid(MetadataJson) THEN CASE WHEN json_type(MetadataJson, '$.Duration') IN ('integer','real') AND CAST(json_extract(MetadataJson, '$.Duration') AS REAL) > 0 THEN CAST(json_extract(MetadataJson, '$.Duration') AS REAL) ELSE NULL END ELSE NULL END", false);
+                    b.Property<bool>("HasVisualFeatures")
+                        .ValueGeneratedOnAddOrUpdate().HasColumnType("INTEGER")
+                        .HasComputedColumnSql("CASE WHEN PHash <> 0 THEN 1 WHEN json_valid(MetadataJson) THEN CASE WHEN json_array_length(MetadataJson, '$.DHashes') > 0 THEN 1 ELSE 0 END ELSE 0 END", false);
+                    b.Property<string>("VisualHashesJson")
+                        .ValueGeneratedOnAddOrUpdate().HasColumnType("TEXT")
+                        .HasComputedColumnSql("CASE WHEN json_valid(MetadataJson) THEN CASE WHEN json_type(MetadataJson, '$.DHashes') = 'array' THEN json_extract(MetadataJson, '$.DHashes') ELSE NULL END ELSE NULL END", false);
+
                     b.Property<DateTime>("FileCreationTime")
                         .HasColumnType("TEXT");
 
@@ -61,6 +71,10 @@ namespace TagEverything.Core.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("MetadataJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FileExtension")
                         .IsRequired()
                         .HasColumnType("TEXT");
 
@@ -87,9 +101,15 @@ namespace TagEverything.Core.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("FileIdentity");
+
                     b.HasIndex("Hash");
 
                     b.HasIndex("PHash");
+                    b.HasIndex("AddedAt", "Id");
+                    b.HasIndex("Size", "Id");
+                    b.HasIndex("FileCreationTime", "Id");
+                    b.HasIndex("IsMissing", "IsVideo", "HasVisualFeatures", "MediaDurationSeconds");
 
                     b.ToTable("Files");
                 });

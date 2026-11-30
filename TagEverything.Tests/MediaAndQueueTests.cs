@@ -8,6 +8,24 @@ namespace TagEverything.Tests;
 public class MediaAndQueueTests
 {
     [Fact]
+    public async Task Similarity_DurationPrefilterKeepsUnknownMetadataAndNeverFiltersExactMatches()
+    {
+        await using var library = new TestLibrary(); await library.InitializeAsync();
+        await using var db = library.Open();
+        db.Files.Add(new FileRecord { Hash = "long-video", IsVideo = true, PHash = 15, MetadataJson = "{\"Duration\":1000,\"DHashes\":[\"F\",\"F\",\"F\"]}" });
+        await db.SaveChangesAsync();
+        var service = new DuplicateDetectionService();
+        var incoming = "{\"Duration\":100,\"DHashes\":[\"F\",\"F\",\"F\"]}";
+        Assert.Null((await service.FindDuplicateAsync(db, "incoming", 15, visualHashes: [15, 15, 15], isVideo: true, metadataJson: incoming)).File);
+        Assert.True((await service.FindDuplicateAsync(db, "long-video", 15, visualHashes: [15, 15, 15], isVideo: true, metadataJson: incoming)).IsExact);
+        db.Files.Add(new FileRecord { Hash = "unknown-duration", IsVideo = true, PHash = 15, MetadataJson = "{\"DHashes\":[\"F\",\"F\",\"F\"]}" });
+        db.Files.Add(new FileRecord { Hash = "invalid-json", IsVideo = true, PHash = 15, MetadataJson = "broken JSON" });
+        await db.SaveChangesAsync();
+        var result = await service.FindDuplicateAsync(db, "incoming", 15, visualHashes: [15, 15, 15], isVideo: true, metadataJson: incoming);
+        Assert.Equal("unknown-duration", result.File?.Hash);
+    }
+
+    [Fact]
     public async Task Media_RequiresBothExecutablesAndReusesOfflineCache()
     {
         await using var library = new TestLibrary(); await library.InitializeAsync();
@@ -86,8 +104,11 @@ public class MediaAndQueueTests
         var retry = await queue.RunAsync(result.Failures.Select(f => f.Path), false, (_, _) => Task.CompletedTask);
         Assert.Empty(retry.Failures); Assert.Equal(1, retry.Completed);
         using var cancelled = new CancellationTokenSource();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queue.RunAsync([missing, source.FilePath], false,
-            (_, _) => { cancelled.Cancel(); return Task.CompletedTask; }, token: cancelled.Token));
+        var canceledResult = await queue.RunAsync([missing, source.FilePath], false,
+            (_, _) => { cancelled.Cancel(); return Task.CompletedTask; }, token: cancelled.Token);
+        Assert.True(canceledResult.IsCanceled);
+        Assert.Equal(1, canceledResult.Completed);
+        Assert.Equal(1, canceledResult.CanceledCount);
     }
 
     [Fact]

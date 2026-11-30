@@ -40,6 +40,7 @@ namespace TagEverything.UI
 
         private async void OnStartup(object sender, StartupEventArgs e)
         {
+            if (e.Args.FirstOrDefault() == "--shell-preview") { Shutdown(ShellPreviewService.RunWorker(e.Args)); return; }
             var nativeDirectory = Path.Combine(AppContext.BaseDirectory, "bin");
             if (File.Exists(Path.Combine(nativeDirectory, "Magick.Native-Q8-x64.dll")))
                 ImageMagick.MagickNET.SetNativeLibraryDirectory(nativeDirectory);
@@ -114,8 +115,10 @@ namespace TagEverything.UI
             }, ServiceLifetime.Transient);
 
             services.AddSingleton<LibraryOperationsService>();
+            services.AddSingleton<LibraryMaintenanceService>();
             services.AddSingleton<LibrarySwitchService>();
             services.AddSingleton<TagService>();
+            services.AddSingleton<TagSummaryService>();
             services.AddSingleton<ImportAnalysisService>();
             services.AddSingleton<ImportQueueService>();
             services.AddSingleton<SimilarityFeedbackService>();

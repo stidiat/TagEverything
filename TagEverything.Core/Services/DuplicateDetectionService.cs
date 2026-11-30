@@ -11,6 +11,22 @@ public sealed record DuplicateDetectionResult(FileRecord? File, bool IsExact, in
 
 public class DuplicateDetectionService
 {
+    private sealed record VisualFeatures(IReadOnlyList<ulong> Hashes, double? Duration);
+    private readonly AsyncLruCache<(string Json, ulong Fallback), VisualFeatures> _features = new(2048, 8 * 1024 * 1024,
+        (key, value) => key.Json.Length * 2L + value.Hashes.Count * 8L + 64);
+
+    private Task<VisualFeatures> ReadFeaturesAsync(string json, ulong fallback, CancellationToken token)
+        => _features.GetAsync((json, fallback), () =>
+        {
+            double? duration = null;
+            try
+            {
+                var value = JObject.Parse(json)["Duration"];
+                if (value?.Type is JTokenType.Float or JTokenType.Integer && value.Value<double>() is > 0 and var seconds && double.IsFinite(seconds)) duration = seconds;
+            }
+            catch (Newtonsoft.Json.JsonException) { }
+            return Task.FromResult(new VisualFeatures(ReadHashes(json, fallback), duration));
+        }, token);
     public static IReadOnlyList<ulong> ReadHashes(string metadata, ulong fallback)
     {
         try
@@ -35,7 +51,7 @@ public class DuplicateDetectionService
 
     public async Task<DuplicateDetectionResult> FindDuplicateAsync(LibraryDbContext dbContext, string fileHash, ulong pHash,
         CancellationToken cancellationToken = default, IReadOnlyList<ulong>? visualHashes = null,
-        bool? isVideo = null, int similarityThreshold = 10, ISet<string>? dismissedPairs = null)
+        bool? isVideo = null, int similarityThreshold = 10, ISet<string>? dismissedPairs = null, string? metadataJson = null)
     {
         similarityThreshold = Math.Clamp(similarityThreshold, 0, 64);
         var available = dbContext.Files.AsNoTracking().Where(f => !f.IsMissing);
@@ -45,12 +61,23 @@ public class DuplicateDetectionService
         if (incoming.Count == 0) return new(null, false);
         int? bestId = null;
         var bestDistance = int.MaxValue;
-        var query = available;
+        var query = isVideo.HasValue
+            ? dbContext.Files.FromSqlInterpolated($"SELECT * FROM Files WHERE IsMissing=0 AND HasVisualFeatures=1 AND IsVideo={isVideo.Value}").AsNoTracking()
+            : dbContext.Files.FromSqlRaw("SELECT * FROM Files WHERE IsMissing=0 AND HasVisualFeatures=1").AsNoTracking();
+        if (isVideo == true && metadataJson != null && (await ReadFeaturesAsync(metadataJson, pHash, cancellationToken)).Duration is double duration)
+        {
+            // Keep legacy/unknown durations eligible. A different cut can vary a little in length.
+            var tolerance = Math.Max(10, duration * .2);
+            var minimum = Math.Max(0, duration - tolerance);
+            var maximum = duration + tolerance;
+            query = query.Where(f => f.MediaDurationSeconds == null || (f.MediaDurationSeconds >= minimum && f.MediaDurationSeconds <= maximum));
+        }
         if (isVideo.HasValue) query = query.Where(f => f.IsVideo == isVideo.Value);
-        await foreach (var candidate in query.Select(f => new { f.Id, f.Hash, f.PHash, f.MetadataJson }).AsAsyncEnumerable().WithCancellation(cancellationToken))
+        await foreach (var candidate in query.Select(f => new { f.Id, f.Hash, f.PHash, f.VisualHashesJson }).AsAsyncEnumerable().WithCancellation(cancellationToken))
         {
             if (dismissedPairs?.Contains(SimilarityFeedbackService.PairKey(fileHash, candidate.Hash)) == true) continue;
-            var distance = Compare(incoming, ReadHashes(candidate.MetadataJson, candidate.PHash), similarityThreshold);
+            var features = await ReadFeaturesAsync("{\"DHashes\":" + (candidate.VisualHashesJson ?? "[]") + "}", candidate.PHash, cancellationToken);
+            var distance = Compare(incoming, features.Hashes, similarityThreshold);
             if (distance.HasValue && distance.Value < bestDistance) { bestId = candidate.Id; bestDistance = distance.Value; }
         }
         var match = bestId.HasValue ? await available.FirstOrDefaultAsync(f => f.Id == bestId, cancellationToken) : null;

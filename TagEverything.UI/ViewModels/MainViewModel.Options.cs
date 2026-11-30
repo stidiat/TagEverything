@@ -1,0 +1,60 @@
+using System.Globalization;
+using System.Windows;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using TagEverything.Core.Services;
+using TagEverything.UI.Views;
+
+namespace TagEverything.UI.ViewModels;
+
+public partial class MainViewModel
+{
+    private FileSearchOptions _advancedFilters = new();
+    [ObservableProperty] private string _extensionFilter = "全部类型";
+    [ObservableProperty] private string _minimumSizeMb = "";
+    [ObservableProperty] private string _maximumSizeMb = "";
+    [ObservableProperty] private DateTime? _createdFrom;
+    [ObservableProperty] private DateTime? _createdThrough;
+    [ObservableProperty] private string _filterError = "";
+    [RelayCommand]
+    private async Task ApplyAdvancedFiltersAsync()
+    {
+        if (!TrySize(MinimumSizeMb, out var minimum) || !TrySize(MaximumSizeMb, out var maximum))
+        { FilterError = "大小请输入非负数，单位为 MB。"; return; }
+        if (minimum > maximum || CreatedFrom?.Date > CreatedThrough?.Date)
+        { FilterError = "范围起点不能大于终点。"; return; }
+        var extension = ExtensionFilter.Trim();
+        DateTime? before = CreatedThrough is DateTime through && through.Date < DateTime.MaxValue.Date ? through.Date.AddDays(1).ToUniversalTime() : null;
+        _advancedFilters = new(extension is "" or "全部类型" ? null : extension == "无扩展名" ? "" : extension.TrimStart('.'),
+            minimum, maximum, CreatedFrom?.Date.ToUniversalTime(), before);
+        FilterError = ""; OnPropertyChanged(nameof(HasFilters)); CurrentPage = 1; await LoadFilesAsync();
+    }
+    private static bool TrySize(string text, out long? bytes)
+    {
+        bytes = null;
+        if (string.IsNullOrWhiteSpace(text)) return true;
+        if (!decimal.TryParse(text.Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.CurrentCulture, out var size) || size < 0 || size > long.MaxValue / 1048576m) return false;
+        bytes = (long)(size * 1048576m); return true;
+    }
+    private void RestoreViewSettings()
+    {
+        var settings = App.Settings.Current; IsListView = settings.IsListView;
+        SortField = Enum.IsDefined(settings.SortField) ? settings.SortField : FileSortField.AddedAt;
+        SortDescending = settings.SortDescending;
+    }
+    partial void OnIsListViewChanged(bool value) => App.Settings.Current.IsListView = value;
+    public void SaveViewSettings()
+    {
+        App.Settings.Current.IsListView = IsListView; App.Settings.Current.SortField = SortField;
+        App.Settings.Current.SortDescending = SortDescending; App.Settings.Save();
+    }
+    [RelayCommand(CanExecute = nameof(CanOpenSettings))]
+    private async Task OpenTagManagerAsync()
+    {
+        var window = new TagManagerWindow { Owner = Application.Current.MainWindow }; window.ShowDialog();
+        if (!window.Changed) return;
+        var names = SearchTags.Select(window.ResolveFilterName).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        SearchTags.Clear(); foreach (var name in names) SearchTags.Add(name);
+        _loadedView = null; await LoadFilesAsync();
+    }
+}

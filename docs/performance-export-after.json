@@ -1,0 +1,12 @@
+{
+  "date": "2026-12-01",
+  "configuration": "Release, Windows x64, .NET 9",
+  "records": 2002,
+  "storedFileIdentities": "null",
+  "physicalFiles": "single-link text files, 7 bytes each",
+  "warmupRuns": 2,
+  "measuredRuns": 5,
+  "freshExportMedianMs": 23.2755,
+  "overwriteExportMedianMs": 44.6893,
+  "scope": "JSON tag export including path validation, SQLite query and serialization; warm filesystem cache. Excludes UI and fixture generation. Hardlink and legacy path fallback scans are not measured."
+}

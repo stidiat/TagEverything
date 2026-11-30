@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
         mc:Ignorable="d"
-        Title="设置" Height="440" Width="600"
+        Title="设置" Height="620" Width="640" MinHeight="450" MinWidth="540"
         WindowStartupLocation="CenterOwner"
         Style="{StaticResource WorkspaceWindow}">
 
@@ -14,11 +14,13 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <TextBlock Grid.Row="0" Text="应用设置" Style="{StaticResource MaterialDesignHeadline5TextBlock}" Margin="0,0,0,16"/>
 
-        <StackPanel Grid.Row="1">
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+        <StackPanel x:Name="SettingsBody">
             <TextBlock Text="库文件夹路径" FontWeight="Bold" Margin="0,0,0,8"/>
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -37,9 +39,22 @@
                 <Slider Minimum="0" Maximum="64" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding SimilarityThreshold, Mode=TwoWay}"/>
             </DockPanel>
             <TextBlock Text="默认 10；视频需各采样帧均在阈值内。误报可在比较窗口中标记。" Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+            <TextBlock Text="备份与迁移" FontWeight="SemiBold" Margin="0,24,0,8"/>
+            <TextBlock Text="备份包含数据库、标签、预览和相似误报记录；不包含源文件及回收区。请另外保留库文件夹中的实际文件。" Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap"/>
+            <WrapPanel Margin="0,12,0,8">
+                <Button x:Name="BackupButton" Content="创建备份" Click="Backup_Click" Style="{StaticResource QuietButton}" Margin="0,0,8,8"/>
+                <Button x:Name="ExportTagsButton" Content="导出标签清单" Click="ExportTags_Click" Style="{StaticResource QuietButton}" Margin="0,0,8,8"/>
+                <Button x:Name="RestoreBackupButton" Content="恢复备份…" Click="RestoreBackup_Click" Style="{StaticResource QuietButton}" Margin="0,0,0,8"/>
+            </WrapPanel>
         </StackPanel>
+        </ScrollViewer>
 
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+        <StackPanel Grid.Row="2" Margin="0,12,0,0">
+            <TextBlock x:Name="MaintenanceStatus" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" MaxHeight="72"/>
+            <ProgressBar x:Name="MaintenanceProgress" Minimum="0" Maximum="100" Height="5" Margin="0,8,0,0" Visibility="Collapsed"/>
+        </StackPanel>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button x:Name="CancelMaintenanceButton" Content="取消操作" Click="CancelMaintenance_Click" Visibility="Collapsed" Style="{StaticResource QuietButton}" Margin="0,0,8,0"/>
             <Button Content="关闭" Style="{StaticResource PrimaryButton}" Click="Close_Click"/>
         </StackPanel>
     </Grid>

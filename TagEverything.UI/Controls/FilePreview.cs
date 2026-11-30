@@ -31,6 +31,11 @@ public sealed class FilePreview : Grid
         Foreground = new SolidColorBrush(Color.FromRgb(79, 94, 217))
     };
     private CancellationTokenSource? _request;
+    private ThumbnailStoreService? _thumbnails;
+    private ShellPreviewService? _shell;
+    private CancellationTokenSource? _retry;
+    private bool _queued;
+    private int _attempt;
 
     public object? Thumbnail { get => GetValue(ThumbnailProperty); set => SetValue(ThumbnailProperty, value); }
     public string? FilePath { get => (string?)GetValue(FilePathProperty); set => SetValue(FilePathProperty, value); }
@@ -43,15 +48,40 @@ public sealed class FilePreview : Grid
         Children.Add(_placeholder);
         Children.Add(_image);
         RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.HighQuality);
-        Loaded += (_, _) => RefreshPreview();
-        IsVisibleChanged += (_, _) => { if (IsVisible && IsLoaded) RefreshPreview(); else _request?.Cancel(); };
-        Unloaded += (_, _) => { _request?.Cancel(); _image.Source = null; };
+        Loaded += (_, _) =>
+        {
+            _thumbnails = App.ServiceProvider.GetService<ThumbnailStoreService>();
+            _shell = App.ServiceProvider.GetService<ShellPreviewService>();
+            if (_thumbnails != null) _thumbnails.Invalidated += OnInvalidated;
+            if (_shell != null) _shell.Invalidated += OnInvalidated;
+            QueueRefresh();
+        };
+        IsVisibleChanged += (_, _) => { if (IsVisible && IsLoaded) QueueRefresh(); else { _request?.Cancel(); _retry?.Cancel(); } };
+        Unloaded += (_, _) =>
+        {
+            if (_thumbnails != null) _thumbnails.Invalidated -= OnInvalidated;
+            if (_shell != null) _shell.Invalidated -= OnInvalidated;
+            _thumbnails = null; _shell = null;
+            _request?.Cancel(); _retry?.Cancel(); _image.Source = null;
+        };
+    }
+
+    private void OnInvalidated(object? sender, EventArgs e) => Dispatcher.InvokeAsync(() => QueueRefresh());
+    private void QueueRefresh()
+    {
+        if (!IsLoaded || !IsVisible) return;
+        _request?.Cancel(); _retry?.Cancel(); _attempt = 0;
+        if (_queued) return;
+        _queued = true;
+        Dispatcher.InvokeAsync(() => { _queued = false; if (IsLoaded && IsVisible) RefreshPreview(); });
     }
 
     private static void OnPreviewChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
         var preview = (FilePreview)sender;
-        if (preview.IsLoaded) preview.RefreshPreview();
+        preview._image.Source = null;
+        preview._placeholder.Visibility = Visibility.Visible;
+        if (preview.IsLoaded) preview.QueueRefresh();
     }
 
     private async void RefreshPreview()
@@ -60,8 +90,6 @@ public sealed class FilePreview : Grid
         _request?.Cancel();
         var request = new CancellationTokenSource();
         _request = request;
-        _image.Source = null;
-        _placeholder.Visibility = Visibility.Visible;
         try
         {
             if (TryShow(Thumbnail as byte[])) return;
@@ -76,13 +104,33 @@ public sealed class FilePreview : Grid
             var bytes = await App.ServiceProvider.GetRequiredService<ShellPreviewService>().GetPreviewAsync(path, request.Token);
             if (!request.IsCancellationRequested && IsLoaded) TryShow(bytes);
         }
+        catch (OperationCanceledException) when (!request.IsCancellationRequested) { ScheduleRetry(); }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Preview unavailable: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Preview unavailable: {ex.Message}");
+            if (!request.IsCancellationRequested) ScheduleRetry();
+        }
         finally
         {
             if (ReferenceEquals(_request, request)) _request = null;
             request.Dispose();
         }
+    }
+
+    private async void ScheduleRetry()
+    {
+        if (!IsLoaded || !IsVisible || _attempt >= 3) return;
+        _retry?.Cancel();
+        using var retry = new CancellationTokenSource(); _retry = retry;
+        var delay = new[] { 250, 1000, 3000 }[_attempt++];
+        try
+        {
+            await Task.Delay(delay, retry.Token);
+            if (IsLoaded && IsVisible) RefreshPreview();
+        }
+        catch (OperationCanceledException) { }
+        finally { if (ReferenceEquals(_retry, retry)) _retry = null; }
     }
 
     private bool TryShow(byte[]? bytes)

@@ -28,7 +28,7 @@
 
         <Border Grid.Column="1" Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="28,24">
             <Grid>
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <StackPanel>
                     <TextBlock Text="我的文件库" FontSize="26" FontWeight="SemiBold"/>
@@ -37,6 +37,7 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Command="{Binding ClearFiltersCommand}" Content="清空筛选" Style="{StaticResource QuietButton}" Margin="0,0,10,0" Visibility="{Binding HasFilters, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                     <Button Command="{Binding RefreshCommand}" Style="{StaticResource QuietButton}" ToolTip="刷新文件列表" AutomationProperties.Name="刷新文件列表" Margin="0,0,10,0" Padding="10,0"><materialDesign:PackIcon Kind="Refresh" Width="18" Height="18"/></Button>
+                    <Button Command="{Binding DeepRefreshCommand}" Content="深度核对" Style="{StaticResource QuietButton}" Margin="0,0,10,0" ToolTip="重新计算所有文件的哈希、预览和视频特征，可取消"/>
                     <ToggleButton IsChecked="{Binding IsListView}" Style="{StaticResource MaterialDesignActionToggleButton}" Margin="0,0,12,0" ToolTip="切换卡片 / 列表视图" AutomationProperties.Name="切换文件视图">
                         <materialDesign:PackIcon Kind="ViewGrid" Width="22" Height="22"/>
                         <materialDesign:ToggleButtonAssist.OnContent><materialDesign:PackIcon Kind="ViewList" Width="22" Height="22"/></materialDesign:ToggleButtonAssist.OnContent>
@@ -124,6 +125,19 @@
                         </Popup>
                     </Grid>
                 </Border>
+                <Expander x:Name="AdvancedFilters" Grid.Row="2" Grid.ColumnSpan="2" Header="更多筛选" Margin="0,12,0,0">
+                    <StackPanel Margin="0,8,0,0">
+                        <WrapPanel>
+                            <StackPanel Margin="0,0,12,8"><TextBlock Text="文件类型"/><ComboBox IsEditable="True" Width="110" Text="{Binding ExtensionFilter, UpdateSourceTrigger=PropertyChanged}"><ComboBoxItem Content="全部类型"/><ComboBoxItem Content="无扩展名"/><ComboBoxItem Content="JPG"/><ComboBoxItem Content="PNG"/><ComboBoxItem Content="MP4"/><ComboBoxItem Content="PDF"/><ComboBoxItem Content="TXT"/></ComboBox></StackPanel>
+                            <StackPanel Margin="0,0,12,8"><TextBlock Text="最小大小 (MB)"/><TextBox Width="90" Text="{Binding MinimumSizeMb, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+                            <StackPanel Margin="0,0,12,8"><TextBlock Text="最大大小 (MB)"/><TextBox Width="90" Text="{Binding MaximumSizeMb, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+                            <StackPanel Margin="0,0,12,8"><TextBlock Text="创建日期从"/><DatePicker Width="135" SelectedDate="{Binding CreatedFrom}"/></StackPanel>
+                            <StackPanel Margin="0,0,12,8"><TextBlock Text="创建日期至"/><DatePicker Width="135" SelectedDate="{Binding CreatedThrough}"/></StackPanel>
+                            <Button Content="应用筛选" Command="{Binding ApplyAdvancedFiltersCommand}" Style="{StaticResource QuietButton}" VerticalAlignment="Bottom" Margin="0,0,0,8"/>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding FilterError}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Expander>
 
             </Grid>
         </Border>
@@ -159,7 +173,14 @@
                     </ItemsControl>
                 </ScrollViewer>
                 <StackPanel Grid.Row="3" Margin="0,20,0,0">
+                    <StackPanel Visibility="{Binding IsReconciling, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="0,0,0,12">
+                        <TextBlock Text="{Binding ScanStatus}" TextWrapping="Wrap" FontSize="11"/>
+                        <ProgressBar Value="{Binding ScanProgress}" Maximum="100" Height="4" Margin="0,8,0,8"/>
+                        <Button Content="取消核对" Command="{Binding CancelScanCommand}" Style="{StaticResource QuietButton}"/>
+                    </StackPanel>
                     <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,0,0,12"/>
+                    <Button Command="{Binding OpenRecycleCommand}" Content="回收区 · 30 天" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0"/>
+                    <Button Command="{Binding OpenTagManagerCommand}" Content="标签管理" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0"/>
                     <Button Command="{Binding OpenSettingsCommand}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0">
                         <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Cog" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="库设置"/></StackPanel>
                     </Button>
@@ -304,7 +325,7 @@
                                 </materialDesign:Card.ContextMenu>
                                 <StackPanel>
                                     <Border Height="132" Margin="0,0,0,12" Background="#EEF1F8" CornerRadius="8" ClipToBounds="True">
-                                        <controls:FilePreview RecordId="{Binding Id}" Revision="{Binding Hash}" Thumbnail="{Binding Thumbnail}" FilePath="{Binding AvailableRelativePath, Converter={StaticResource LibraryFilePathConverter}}"/>
+                                        <controls:FilePreview RecordId="{Binding Id}" Revision="{Binding PreviewRevision}" Thumbnail="{Binding Thumbnail}" FilePath="{Binding AvailableRelativePath, Converter={StaticResource LibraryFilePathConverter}}"/>
                                     </Border>
                                     <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}" Margin="0,0,0,4"/>
                                     <Grid Margin="0,4,0,0">
@@ -351,7 +372,7 @@
                     <DataGrid ItemsSource="{Binding Files}" AutoGenerateColumns="False" IsReadOnly="True"
                               Visibility="{Binding IsListView, Converter={StaticResource BooleanToVisibilityConverter}}"
                               SelectionMode="Extended" SelectionUnit="FullRow"
-                              SelectionChanged="DataGrid_SelectionChanged"
+                              SelectionChanged="DataGrid_SelectionChanged" Sorting="DataGrid_Sorting"
                               HeadersVisibility="Column" Background="White" BorderThickness="0" RowHeight="52" ColumnHeaderHeight="44" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{StaticResource LineBrush}" AlternatingRowBackground="#FAFBFE" CanUserAddRows="False"
                               EnableRowVirtualization="True" EnableColumnVirtualization="True" x:Name="FilesDataGrid" Tag="{Binding}">
                         <DataGrid.ColumnHeaderStyle>
@@ -457,7 +478,7 @@
                             <DataGridTextColumn Header="文件名" Binding="{Binding DisplayName, Mode=OneWay}" SortMemberPath="OriginalName" Width="3*" />
                             <DataGridTextColumn Header="大小" Binding="{Binding Size, Converter={StaticResource FileSizeConverter}}" Width="1.1*" SortMemberPath="Size"/>
                             <DataGridTextColumn Header="文件类型" Binding="{Binding FileType, Mode=OneWay}" Width="1*" SortMemberPath="FileType"/>
-                            <DataGridTemplateColumn Header="标签" Width="4*">
+                            <DataGridTemplateColumn Header="标签" Width="4*" CanUserSort="False">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <ItemsControl ItemsSource="{Binding Tags}">
@@ -479,7 +500,7 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="创建时间" Binding="{Binding FileCreationTime, StringFormat=\{0:g\}}" Width="2*" />
+                            <DataGridTextColumn Header="创建时间" Binding="{Binding LocalCreationTime, StringFormat=\{0:g\}}" SortMemberPath="FileCreationTime" Width="2*" />
                         </DataGrid.Columns>
                     </DataGrid>
 
@@ -508,7 +529,7 @@
                     <Button Content="下一页" Command="{Binding NextPageCommand}" Style="{StaticResource QuietButton}" Padding="14,4"/>
                 </StackPanel>
                 <Button Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" Content="{Binding FailedImportsCount, StringFormat=重试失败：{0}}" Click="RetryImports_Click" ToolTip="{Binding ImportFailures}">
-                    <Button.Style><Style TargetType="Button" BasedOn="{StaticResource QuietButton}"><Style.Triggers><DataTrigger Binding="{Binding FailedImportsCount}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Button.Style>
+                    <Button.Style><Style TargetType="Button" BasedOn="{StaticResource QuietButton}"><Style.Triggers><DataTrigger Binding="{Binding FailedImportsCount}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger><DataTrigger Binding="{Binding IsImporting}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger></Style.Triggers></Style></Button.Style>
                 </Button>
             </Grid>        </Border>
 

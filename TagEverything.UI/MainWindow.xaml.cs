@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -7,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Microsoft.Extensions.DependencyInjection;
 using TagEverything.Core.Services;
@@ -22,11 +24,15 @@ namespace TagEverything.UI
         private readonly DuplicateDetectionService _duplicateDetectionService;
 
         private CancellationTokenSource? _importCts;
-        private readonly Queue<(List<string> Paths, bool Register)> _pendingImports = new();
+        private readonly Queue<(List<string> Paths, bool Register, BatchImportOptions? Options)> _pendingImports = new();
         private readonly List<ImportQueueFailure> _failedImports = new();
         private bool _closed;
         private bool _isDragging = false;
         private Point _startPoint;
+        private bool _updatingFiles;
+        private long _viewUpdateVersion;
+        private (double X, double Y) _tileOffset;
+        private (double X, double Y) _gridOffset;
 
         public MainWindow(
             MainViewModel viewModel,
@@ -36,6 +42,15 @@ namespace TagEverything.UI
             _viewModel = viewModel;
             _duplicateDetectionService = duplicateDetectionService;
             DataContext = _viewModel;
+            var savedSort = _viewModel.SortField switch
+            {
+                FileSortField.Name => nameof(FileRecord.OriginalName), FileSortField.Size => nameof(FileRecord.Size),
+                FileSortField.FileType => nameof(FileRecord.FileType), FileSortField.CreationTime => nameof(FileRecord.FileCreationTime), _ => ""
+            };
+            foreach (var column in FilesDataGrid.Columns)
+                column.SortDirection = column.SortMemberPath == savedSort ? (_viewModel.SortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending) : null;
+            _viewModel.FilesUpdating += OnFilesUpdating;
+            _viewModel.FilesUpdated += OnFilesUpdated;
 
             this.DragEnter += (s, e) => {
                 if (e.Data.GetDataPresent(DataFormats.FileDrop)) DropOverlay.Visibility = Visibility.Visible;
@@ -47,14 +62,20 @@ namespace TagEverything.UI
         {
             _closed = true;
             _importCts?.Cancel();
+            try { _viewModel.SaveViewSettings(); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("无法保存视图设置：" + ex.Message); }
             _viewModel.Dispose();
+            _viewModel.FilesUpdating -= OnFilesUpdating;
+            _viewModel.FilesUpdated -= OnFilesUpdated;
             base.OnClosed(e);
         }
 
         private void ListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_updatingFiles) return;
             if (!_viewModel.IsListView)
             {
+                foreach (FileRecord file in e.RemovedItems) file.IsSelected = false;
+                foreach (FileRecord file in e.AddedItems) file.IsSelected = true;
                 // Sync View Model SelectedFilesCount with actual selected items count
                 _viewModel.SelectedFilesCount = _viewModel.Files.Count(f => f.IsSelected);
             }
@@ -62,11 +83,85 @@ namespace TagEverything.UI
 
         private void DataGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_updatingFiles) return;
             if (_viewModel.IsListView)
             {
+                foreach (FileRecord file in e.RemovedItems) file.IsSelected = false;
+                foreach (FileRecord file in e.AddedItems) file.IsSelected = true;
                 _viewModel.SelectedFile = FilesDataGrid.SelectedItem as FileRecord;
                 _viewModel.SelectedFilesCount = FilesDataGrid.SelectedItems.Count;
             }
+        }
+
+        private async void DataGrid_Sorting(object sender, DataGridSortingEventArgs e)
+        {
+            e.Handled = true;
+            var field = e.Column.SortMemberPath switch
+            {
+                nameof(FileRecord.OriginalName) => FileSortField.Name,
+                nameof(FileRecord.Size) => FileSortField.Size,
+                nameof(FileRecord.FileType) => FileSortField.FileType,
+                nameof(FileRecord.FileCreationTime) => FileSortField.CreationTime,
+                _ => (FileSortField?)null
+            };
+            if (!field.HasValue) return;
+            var descending = e.Column.SortDirection == ListSortDirection.Ascending;
+            foreach (var column in FilesDataGrid.Columns) column.SortDirection = null;
+            e.Column.SortDirection = descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
+            await _viewModel.SortFilesAsync(field.Value, descending);
+        }
+
+        private void OnFilesUpdating(object? sender, FileListUpdateEventArgs e)
+        {
+            _updatingFiles = true;
+            _viewUpdateVersion++;
+            var tile = FindScrollViewer(FilesListBox);
+            var grid = FindScrollViewer(FilesDataGrid);
+            _tileOffset = e.PreserveViewState ? (tile?.HorizontalOffset ?? 0, tile?.VerticalOffset ?? 0) : (0, 0);
+            _gridOffset = e.PreserveViewState ? (grid?.HorizontalOffset ?? 0, grid?.VerticalOffset ?? 0) : (0, 0);
+        }
+
+        private void OnFilesUpdated(object? sender, FileListUpdateEventArgs e)
+        {
+            try
+            {
+                var selected = _viewModel.Files.Where(f => f.IsSelected).ToList();
+                foreach (var item in FilesListBox.SelectedItems.Cast<FileRecord>().Except(selected).ToList()) FilesListBox.SelectedItems.Remove(item);
+                foreach (var item in FilesDataGrid.SelectedItems.Cast<FileRecord>().Except(selected).ToList()) FilesDataGrid.SelectedItems.Remove(item);
+                foreach (var item in selected)
+                {
+                    if (!FilesListBox.SelectedItems.Contains(item)) FilesListBox.SelectedItems.Add(item);
+                    if (!FilesDataGrid.SelectedItems.Contains(item)) FilesDataGrid.SelectedItems.Add(item);
+                }
+            }
+            finally { _updatingFiles = false; }
+            var version = _viewUpdateVersion;
+            var tileOffset = _tileOffset;
+            var gridOffset = _gridOffset;
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (_closed || version != _viewUpdateVersion) return;
+                UpdateLayout();
+                RestoreOffset(FindScrollViewer(FilesListBox), tileOffset);
+                RestoreOffset(FindScrollViewer(FilesDataGrid), gridOffset);
+            }, DispatcherPriority.Loaded);
+        }
+
+        private static void RestoreOffset(ScrollViewer? viewer, (double X, double Y) offset)
+        {
+            viewer?.ScrollToHorizontalOffset(offset.X);
+            viewer?.ScrollToVerticalOffset(offset.Y);
+        }
+
+        private static ScrollViewer? FindScrollViewer(DependencyObject parent)
+        {
+            if (parent is ScrollViewer viewer) return viewer;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var found = FindScrollViewer(VisualTreeHelper.GetChild(parent, i));
+                if (found != null) return found;
+            }
+            return null;
         }
 
         private async void Window_Drop(object sender, DragEventArgs e)
@@ -265,51 +360,113 @@ namespace TagEverything.UI
             }
         }
 
-        private async Task RunImportsAsync(IEnumerable<string> paths, bool register)
+        private Task RunImportsAsync(IEnumerable<string> paths, bool register, BatchImportOptions? importOptions = null)
         {
-            _pendingImports.Enqueue((paths.ToList(), register));
+            _pendingImports.Enqueue((paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), register, importOptions));
+            return ProcessImportsAsync();
+        }
+
+        private async Task ProcessImportsAsync()
+        {
             if (_viewModel.IsImporting) return;
             _viewModel.IsImporting = true;
             _importCts = new CancellationTokenSource();
+            var currentRun = _importCts;
             var root = App.Settings.Current.LibraryPath;
+            var completed = 0;
+            var skipped = 0;
+            var failed = 0;
             try
             {
                 while (_pendingImports.TryDequeue(out var batch))
                 {
+                    if (batch.Paths.Count == 0) continue;
+                    var options = batch.Options;
+                    if (options == null && batch.Paths.Count > 1)
+                    {
+                        var batchWindow = new BatchImportWindow(batch.Paths) { Owner = this };
+                        if (batchWindow.ShowDialog() != true) continue;
+                        options = batchWindow.Options;
+                    }
+                    options ??= new BatchImportOptions([], true);
+                    var feedback = App.ServiceProvider.GetRequiredService<SimilarityFeedbackService>();
+                    var dismissed = await feedback.ReadAsync(root, _importCts.Token);
                     var progress = new Progress<ImportQueueProgress>(p =>
                     {
+                        if (!ReferenceEquals(_importCts, currentRun) || currentRun.IsCancellationRequested) return;
                         _viewModel.ImportStatus = $"{p.Index}/{p.Total} · {p.FileName} · {p.Stage}";
                         _viewModel.ImportProgress = p.Percent;
                     });
                     var queue = App.ServiceProvider.GetRequiredService<ImportQueueService>();
-                    var result = await queue.RunAsync(batch.Paths, batch.Register, async (context, token) =>
+                    var result = await queue.RunWithDecisionsAsync(batch.Paths, batch.Register, async (context, token) =>
                     {
                         using var scope = App.ServiceProvider.CreateScope();
                         var db = scope.ServiceProvider.GetRequiredService<TagEverything.Core.Data.LibraryDbContext>();
-                        var feedback = App.ServiceProvider.GetRequiredService<SimilarityFeedbackService>();
-                        var duplicate = await _duplicateDetectionService.FindDuplicateAsync(db, context.FileHash, context.PHash, token,
+                        var duplicate = await Task.Run(() => _duplicateDetectionService.FindDuplicateAsync(db, context.FileHash, context.PHash, token,
                             DuplicateDetectionService.ReadHashes(context.MetadataJson, context.PHash), context.IsVideo,
-                            App.Settings.Current.SimilarityThreshold, await feedback.ReadAsync(root, token));
+                            App.Settings.Current.SimilarityThreshold, dismissed, context.MetadataJson), token);
                         if (duplicate.File != null)
                         {
                             var comparison = new DuplicateComparisonWindow(duplicate.File, context, duplicate.IsExact) { Owner = this };
                             comparison.ShowDialog();
-                            if (!comparison.ProceedWithImport) return;
-                            if (comparison.MarkAsDifferent) await feedback.DismissAsync(root, duplicate.File.Hash, context.FileHash, token);
+                            if (!comparison.ProceedWithImport) return ImportOutcome.Skipped;
+                            if (comparison.MarkAsDifferent)
+                            {
+                                await feedback.DismissAsync(root, duplicate.File.Hash, context.FileHash, token);
+                                dismissed.Add(SimilarityFeedbackService.PairKey(duplicate.File.Hash, context.FileHash));
+                            }
                         }
                         token.ThrowIfCancellationRequested();
-                        var details = new FileDetailsWindow(context, root, token) { Owner = this };
-                        details.ShowDialog();
-                        if (!details.Confirmed && details.ImportError != null) throw details.ImportError;
-                        if (details.Confirmed) await _viewModel.LoadFilesAsync();
+                        if (options.ReviewEach)
+                        {
+                            var details = new FileDetailsWindow(context, root, token) { Owner = this };
+                            foreach (var tag in options.Tags) details.Tags.Add(tag);
+                            details.ShowDialog();
+                            if (!details.Confirmed && details.ImportError != null) throw details.ImportError;
+                            if (!details.Confirmed) return ImportOutcome.Skipped;
+                        }
+                        else
+                        {
+                            var copyProgress = new Progress<OperationProgress>(p =>
+                            {
+                                if (!ReferenceEquals(_importCts, currentRun) || currentRun.IsCancellationRequested) return;
+                                _viewModel.ImportStatus = $"{System.IO.Path.GetFileName(context.FilePath)} · {p.Stage}";
+                                _viewModel.ImportProgress = p.Percent;
+                            });
+                            await App.ServiceProvider.GetRequiredService<LibraryOperationsService>()
+                                .ImportAsync(root, context, options.Tags, copyProgress, token);
+                        }
+                        return ImportOutcome.Imported;
                     }, progress, _importCts.Token);
-                    _failedImports.AddRange(result.Failures);
+                    var attempted = result.Items.Where(i => i.Outcome != ImportOutcome.Canceled).Select(i => i.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    // Keep failed items that were canceled or never reached during a retry.
+                    _failedImports.RemoveAll(f => f.RegisterInPlace == batch.Register && attempted.Contains(f.Path) &&
+                        (f.Tags ?? []).Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(options.Tags.Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase) &&
+                        f.ReviewEach == options.ReviewEach);
+                    _failedImports.AddRange(result.Failures.Select(f => f with { Tags = options.Tags, ReviewEach = options.ReviewEach }));
+                    completed += result.Completed;
+                    skipped += result.Skipped;
+                    failed += result.Failures.Count;
                     _viewModel.FailedImportsCount = _failedImports.Count;
                     _viewModel.ImportFailures = string.Join("\n", _failedImports.Select(f => $"{System.IO.Path.GetFileName(f.Path)}：{f.Error}"));
+                    if (result.IsCanceled)
+                    {
+                        var canceled = result.CanceledCount + _pendingImports.Sum(b => b.Paths.Count);
+                        _pendingImports.Clear();
+                        _viewModel.ImportStatus = $"已取消剩余导入任务 · 成功 {completed} · 跳过 {skipped} · 失败 {failed} · 取消 {canceled} · 待重试 {_failedImports.Count}";
+                        return;
+                    }
                 }
-                _viewModel.ImportStatus = _failedImports.Count == 0 ? "导入队列已完成" : $"{_failedImports.Count} 个文件失败，可点击重试";
+                _viewModel.ImportStatus = $"导入队列已完成 · 成功 {completed} · 跳过 {skipped} · 失败 {failed}" +
+                    (_failedImports.Count == 0 ? "" : $" · 待重试 {_failedImports.Count}，可点击重试");
             }
             catch (OperationCanceledException) { _pendingImports.Clear(); _viewModel.ImportStatus = "已取消剩余导入任务"; }
+            catch (Exception ex)
+            {
+                _pendingImports.Clear();
+                _viewModel.ImportStatus = "导入队列未完成：" + ex.Message;
+                if (!_closed) PromptWindow.ShowError(ex.Message, "导入队列失败", this);
+            }
             finally
             {
                 _importCts.Dispose();
@@ -331,10 +488,12 @@ namespace TagEverything.UI
         }
         private async void RetryImports_Click(object sender, RoutedEventArgs e)
         {
+            if (_viewModel.IsImporting) return;
             var failed = _failedImports.ToList();
-            _failedImports.Clear();
-            _viewModel.FailedImportsCount = 0;
-            foreach (var group in failed.GroupBy(f => f.RegisterInPlace)) await RunImportsAsync(group.Select(f => f.Path), group.Key);
+            foreach (var group in failed.GroupBy(f => (f.RegisterInPlace, f.ReviewEach, Tags: string.Join("\u001f", f.Tags ?? []))))
+                _pendingImports.Enqueue((group.Select(f => f.Path).ToList(), group.Key.RegisterInPlace,
+                    new BatchImportOptions(group.First().Tags ?? [], group.Key.ReviewEach)));
+            await ProcessImportsAsync();
         }
         private void DeleteSelectedFiles_Click(object sender, RoutedEventArgs e)
         {

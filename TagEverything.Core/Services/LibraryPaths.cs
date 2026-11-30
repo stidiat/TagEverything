@@ -160,6 +160,22 @@ internal static class WindowsFiles
         throw new IOException("无法读取文件标识。", new Win32Exception(error));
     }
 
+    public static string CanonicalPath(SafeFileHandle handle)
+    {
+        var buffer = new System.Text.StringBuilder(32768);
+        var length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, 0);
+        if (length == 0 || length >= buffer.Capacity) throw new IOException("无法读取文件的规范路径。", new Win32Exception(Marshal.GetLastWin32Error()));
+        var path = buffer.ToString();
+        return path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + path[8..]
+            : path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
+    }
+
+    public static uint LinkCount(SafeFileHandle handle)
+    {
+        if (!GetFileInformationByHandle(handle, out var info)) throw new IOException("无法读取文件链接数量。", new Win32Exception(Marshal.GetLastWin32Error()));
+        return info.Links;
+    }
+
     public static void Move(FileStream source, string sourcePath, string destination)
     {
         if (!OperatingSystem.IsWindows())
@@ -206,6 +222,20 @@ internal static class WindowsFiles
         public ulong Low;
         public ulong High;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileInformation
+    {
+        public uint Attributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Modified;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, System.Text.StringBuilder path, uint size, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation info);
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, IntPtr security,

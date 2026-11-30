@@ -10,6 +10,10 @@ public sealed class LibraryMonitorErrorEventArgs(string operation, Exception exc
     public string Operation { get; } = operation;
     public Exception Exception { get; } = exception;
 }
+public sealed record LibraryScanProgress(string Stage, int Completed, int Total, string? FileName = null)
+{
+    public double Percent => Total == 0 ? 0 : Completed * 100d / Total;
+}
 
 public sealed class LibraryMonitorService : IDisposable
 {
@@ -90,44 +94,92 @@ public sealed class LibraryMonitorService : IDisposable
         catch (OperationCanceledException) { }
     }
 
-    public Task ReconcileAsync(CancellationToken token = default) => ReconcileAsync(_root, [new(_root, Full: true)], token);
+    public Task ReconcileAsync(CancellationToken token = default) => ReconcileAsync(true, null, token);
+    public Task ReconcileAsync(bool deep, IProgress<LibraryScanProgress>? progress, CancellationToken token = default)
+    {
+        var root = _root;
+        return Task.Run(() => ReconcileAsync(root, [new(root, Full: deep)], token, progress), token);
+    }
     public void RequestRefresh() => Write(new(_root));
 
-    private async Task ReconcileAsync(string root, List<Change> batch, CancellationToken token)
+    private async Task ReconcileAsync(string root, List<Change> batch, CancellationToken token, IProgress<LibraryScanProgress>? progress = null)
     {
+        progress?.Report(new("等待库写入完成", 0, 0));
         using var lease = await LibraryWriteLock.AcquireAsync(root, token);
+        progress?.Report(new("读取目录与文件记录", 0, 0));
         if (root != _root || _disposed) return;
         var operations = LibraryPaths.Internal(root, ".operations");
         if (Directory.Exists(operations) && Directory.EnumerateFiles(operations, "*.json").Any())
             throw new IOException("库中有待恢复操作，请重新打开库完成恢复后再同步。");
         await using var db = new LibraryDbContext(root);
+        var scopes = CollapseScopes(batch.SelectMany(c => new[] { c.OldPath, c.NewPath })
+            .OfType<string>().Select(p => Path.GetFullPath(p)));
+        var scanAll = batch.Any(c => c.Full || (c.OldPath == null && c.NewPath == null)) ||
+            scopes.Any(p => Path.TrimEndingDirectorySeparator(p).Equals(Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase));
         // Directory renames must update descendants before checking which paths disappeared.
         foreach (var change in batch.Where(c => c.OldPath != null && c.NewPath != null))
         {
             var oldRelative = Path.GetRelativePath(root, change.OldPath!);
             var newRelative = Path.GetRelativePath(root, change.NewPath!);
             var prefix = oldRelative + Path.DirectorySeparatorChar;
-            var renamed = await db.Files.Where(f => !f.IsMissing && (f.RelativePath == oldRelative || f.RelativePath.StartsWith(prefix))).ToListAsync(token);
-            foreach (var record in renamed)
+            var name = Path.GetFileName(newRelative);
+            var extension = FileRecord.GetFileExtension(name);
+            // A preceding batch may have observed the disappearance before this rename arrived.
+            // Recover those missing rows only after verifying content at the destination.
+            var verifiedMissing = new List<int>();
+            var missingRenamed = await db.Files.AsNoTracking().Where(f => f.IsMissing &&
+                (EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative || f.RelativePath.StartsWith(prefix)))
+                .Select(f => new { f.Id, f.RelativePath, f.Hash }).ToListAsync(token);
+            foreach (var record in missingRenamed)
             {
-                record.RelativePath = newRelative + record.RelativePath[oldRelative.Length..];
-                record.SavedName = Path.GetFileName(record.RelativePath);
-                if (record.RelativePath == newRelative) record.OriginalName = record.SavedName;
+                try
+                {
+                    var relative = newRelative + record.RelativePath[oldRelative.Length..];
+                    var path = LibraryPaths.Resolve(root, relative, contentOnly: true);
+                    using var file = WindowsFiles.OpenRead(path);
+                    if (await HashService.CalculateSha256Async(file, token) == record.Hash) verifiedMissing.Add(record.Id);
+                }
+                catch (IOException ex)
+                {
+                    var attempts = _retries.AddOrUpdate(change.NewPath!, 1, (_, value) => value + 1);
+                    if (attempts <= 3) Write(change);
+                    else if (attempts == 4) MonitoringError?.Invoke(this, new("重命名文件暂时无法核验", ex));
+                }
             }
-            await db.SaveChangesAsync(token);
+            await db.Files.Where(f => (!f.IsMissing || verifiedMissing.Contains(f.Id)) &&
+                    (EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative || f.RelativePath.StartsWith(prefix)))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(f => f.SavedName, f => EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative ? name : f.SavedName)
+                    .SetProperty(f => f.OriginalName, f => EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative ? name : f.OriginalName)
+                    .SetProperty(f => f.FileExtension, f => EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative ? extension : f.FileExtension)
+                    .SetProperty(f => f.RelativePath, f => newRelative + f.RelativePath.Substring(oldRelative.Length)), token);
         }
         db.ChangeTracker.Clear();
         // Exclude BLOBs from the inventory query.
-        var inventory = await db.Files.AsNoTracking().Select(f => new FileRecord
+        var inventoryQuery = db.Files.AsNoTracking().Select(f => new FileRecord
         {
             Id = f.Id, RelativePath = f.RelativePath, Size = f.Size, FileModificationTime = f.FileModificationTime,
             Hash = f.Hash, IsMissing = f.IsMissing, FileIdentity = f.FileIdentity
-        }).ToListAsync(token);
-        var filesOnDisk = EnumerateExternalFiles(root).ToList();
+        });
+        var inventory = new List<FileRecord>();
+        if (scanAll) inventory = await inventoryQuery.ToListAsync(token);
+        else
+        {
+            foreach (var scope in scopes)
+            {
+                var relative = Path.GetRelativePath(root, scope);
+                var prefix = relative + Path.DirectorySeparatorChar;
+                inventory.AddRange(await inventoryQuery.Where(f =>
+                    EF.Functions.Collate(f.RelativePath, "NOCASE") == relative || f.RelativePath.StartsWith(prefix)).ToListAsync(token));
+            }
+            inventory = inventory.DistinctBy(f => f.Id).ToList();
+        }
+        var filesOnDisk = (scanAll ? EnumerateExternalFiles(root, token: token) : EnumerateAffectedFiles(root, scopes, token))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var managedPaths = inventory.Select(f => Path.GetFullPath(Path.Combine(root, f.RelativePath))).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var availablePaths = inventory.ToDictionary(f => f.Id, f => FindContentPath(root, f.RelativePath));
         var missing = inventory.Where(f => availablePaths[f.Id] == null).ToList();
-        if (missing.Count > 0)
+        if (scanAll && missing.Count > 0)
         {
             // Recover offline/missed renames only for an unambiguous content hash match.
             var missingByHash = missing.GroupBy(f => f.Hash).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
@@ -149,10 +201,12 @@ public sealed class LibraryMonitorService : IDisposable
             {
                 var record = missingByHash[pair.Key];
                 var relative = Path.GetRelativePath(root, pair.Value[0]);
+                var extension = FileRecord.GetFileExtension(Path.GetFileName(relative));
                 availablePaths[record.Id] = FindContentPath(root, relative);
                 if (availablePaths[record.Id] == null) continue;
                 await db.Files.Where(f => f.Id == record.Id).ExecuteUpdateAsync(s => s.SetProperty(f => f.RelativePath, relative)
                     .SetProperty(f => f.SavedName, Path.GetFileName(relative)).SetProperty(f => f.OriginalName, Path.GetFileName(relative))
+                    .SetProperty(f => f.FileExtension, extension)
                     .SetProperty(f => f.IsMissing, true), token);
                 record.RelativePath = relative;
                 record.IsMissing = true;
@@ -161,9 +215,11 @@ public sealed class LibraryMonitorService : IDisposable
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var touched = batch.Where(c => c.NewPath != null).Select(c => c.NewPath!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var full = batch.Any(c => c.Full);
+        var completed = 0;
         foreach (var record in inventory)
         {
             token.ThrowIfCancellationRequested();
+            progress?.Report(new(full ? "深度核对" : "检查文件变化", completed++, inventory.Count, record.RelativePath));
             if (root != _root || _disposed) return;
             var path = availablePaths[record.Id];
             if (path == null)
@@ -202,8 +258,42 @@ public sealed class LibraryMonitorService : IDisposable
                 else if (attempts == 4) MonitoringError?.Invoke(this, new("文件被占用，待下次变更或手动刷新重试", ex));
             }
         }
-        await db.Tags.Where(t => !t.Files.Any()).ExecuteDeleteAsync(token);
-        if (root == _root) UntrackedFiles = filesOnDisk.Where(p => !paths.Contains(Path.GetFullPath(p))).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        // Metadata/path changes cannot create orphan tags; avoid global cleanup for each event.
+        if (scanAll) await db.Tags.Where(t => !t.Files.Any()).ExecuteDeleteAsync(token);
+        if (root == _root)
+        {
+            var untouched = scanAll ? Enumerable.Empty<string>() : UntrackedFiles.Where(p => !scopes.Any(scope => IsWithin(p, scope)));
+            UntrackedFiles = untouched.Concat(filesOnDisk.Where(p => !paths.Contains(Path.GetFullPath(p))))
+                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        progress?.Report(new("核对完成", inventory.Count, inventory.Count));
+    }
+
+    private static bool IsWithin(string path, string scope) => path.Equals(scope, StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith(Path.TrimEndingDirectorySeparator(scope) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    private static List<string> CollapseScopes(IEnumerable<string> paths)
+    {
+        var scopes = new List<string>();
+        foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p.Length))
+            if (!scopes.Any(scope => IsWithin(path, scope))) scopes.Add(path);
+        return scopes;
+    }
+
+    private static IEnumerable<string> EnumerateAffectedFiles(string root, IEnumerable<string> scopes, CancellationToken token)
+    {
+        foreach (var scope in scopes)
+        {
+            token.ThrowIfCancellationRequested();
+            string safe;
+            try { safe = LibraryPaths.Resolve(root, Path.GetRelativePath(root, scope), contentOnly: true); }
+            catch (UnsafeLibraryPathException) { continue; }
+            if (Directory.Exists(safe))
+            {
+                foreach (var file in EnumerateExternalFiles(root, safe, token)) yield return file;
+            }
+            else if (File.Exists(safe) && !safe.EndsWith(".library", StringComparison.OrdinalIgnoreCase)) yield return safe;
+        }
     }
 
     private static string? FindContentPath(string root, string relativePath)
@@ -219,14 +309,18 @@ public sealed class LibraryMonitorService : IDisposable
         }
     }
 
-    private static IEnumerable<string> EnumerateExternalFiles(string root)
+    private static IEnumerable<string> EnumerateExternalFiles(string root, string? start = null, CancellationToken token = default)
     {
-        var pending = new Stack<string>(); pending.Push(root);
+        var pending = new Stack<string>(); pending.Push(start ?? root);
         var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
         while (pending.TryPop(out var folder))
         {
+            token.ThrowIfCancellationRequested();
             foreach (var path in Directory.EnumerateFiles(folder, "*", options))
+            {
+                token.ThrowIfCancellationRequested();
                 if (!path.EndsWith(".library", StringComparison.OrdinalIgnoreCase)) yield return path;
+            }
             foreach (var directory in Directory.EnumerateDirectories(folder, "*", options))
                 if (!directory.Equals(Path.Combine(root, "TagEverythingData"), StringComparison.OrdinalIgnoreCase)) pending.Push(directory);
         }

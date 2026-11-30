@@ -1,0 +1,16 @@
+{
+  "RecordedAtUtc": "2026-11-30T15:55:13.0031838Z",
+  "Runtime": "9.0.23",
+  "OS": "Microsoft Windows NT 10.0.26100.0",
+  "FileCount": 100000,
+  "ThumbnailBytesPerFile": 256,
+  "PageSize": 100,
+  "Iterations": 30,
+  "MedianMilliseconds": 76.4207,
+  "P95Milliseconds": 98.0114,
+  "AllocatedBytesPerPage": 511514,
+  "Dataset": "100k mixed JPG/MP4/PDF/TXT/PNG, 256-byte thumbnail placeholders; 20% video",
+  "SimilarityMedianMilliseconds": 13.7934,
+  "SimilarityP95Milliseconds": 67.726,
+  "Scope": "SQLite catalog count \u002B filtered metadata/tag page. Excludes UI, disk media decoding and library seeding."
+}
