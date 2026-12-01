@@ -1,6 +1,7 @@
 <Application x:Class="TagEverything.UI.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:system="clr-namespace:System;assembly=mscorlib"
              xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
              Startup="OnStartup"
              ShutdownMode="OnExplicitShutdown">
@@ -18,6 +19,106 @@
             <SolidColorBrush x:Key="AccentSurfaceBrush" Color="#EEF0FF"/>
             <SolidColorBrush x:Key="DangerBrush" Color="#B4233B"/>
             <SolidColorBrush x:Key="DangerSurfaceBrush" Color="#FFF0F2"/>
+            <Style x:Key="ScrollPageButton" TargetType="RepeatButton">
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="IsTabStop" Value="False"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RepeatButton">
+                            <Border Background="Transparent"/>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <!-- Keep a comfortable hit area around the slim, rounded thumb. -->
+            <Style x:Key="WorkspaceScrollBar" TargetType="ScrollBar">
+                <Style.Resources>
+                    <system:Double x:Key="{x:Static SystemParameters.VerticalScrollBarWidthKey}">12</system:Double>
+                    <system:Double x:Key="{x:Static SystemParameters.HorizontalScrollBarHeightKey}">12</system:Double>
+                    <!-- WPF Track uses half the button dimension as its minimum thumb length. -->
+                    <system:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">56</system:Double>
+                    <system:Double x:Key="{x:Static SystemParameters.HorizontalScrollBarButtonWidthKey}">56</system:Double>
+                </Style.Resources>
+                <Setter Property="Width" Value="12"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="Foreground" Value="#B8C1D6"/>
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="IsTabStop" Value="False"/>
+                <Setter Property="Stylus.IsPressAndHoldEnabled" Value="False"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ScrollBar">
+                            <Grid Background="{TemplateBinding Background}">
+                                <Track x:Name="PART_Track" IsDirectionReversed="True"
+                                       Orientation="{TemplateBinding Orientation}"
+                                       Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                                       Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                       ViewportSize="{TemplateBinding ViewportSize}">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton x:Name="PageBefore" Command="{x:Static ScrollBar.PageUpCommand}"
+                                                      Style="{StaticResource ScrollPageButton}"/>
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb x:Name="ScrollThumb" MinHeight="28">
+                                            <Thumb.Style>
+                                                <Style TargetType="Thumb">
+                                                    <Setter Property="Background" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ScrollBar}}"/>
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="Thumb">
+                                                                <Grid Background="Transparent">
+                                                                    <Border x:Name="ThumbSurface" Background="{TemplateBinding Background}"
+                                                                            CornerRadius="3" Margin="3,2"/>
+                                                                </Grid>
+                                                                <ControlTemplate.Triggers>
+                                                                    <DataTrigger Binding="{Binding Orientation, RelativeSource={RelativeSource AncestorType=ScrollBar}}" Value="Horizontal">
+                                                                        <Setter TargetName="ThumbSurface" Property="Margin" Value="2,3"/>
+                                                                    </DataTrigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                    <Style.Triggers>
+                                                        <Trigger Property="IsDragging" Value="True">
+                                                            <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
+                                                        </Trigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Thumb.Style>
+                                        </Thumb>
+                                    </Track.Thumb>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton x:Name="PageAfter" Command="{x:Static ScrollBar.PageDownCommand}"
+                                                      Style="{StaticResource ScrollPageButton}"/>
+                                    </Track.IncreaseRepeatButton>
+                                </Track>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="Orientation" Value="Horizontal">
+                                    <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/>
+                                    <Setter TargetName="ScrollThumb" Property="MinHeight" Value="0"/>
+                                    <Setter TargetName="ScrollThumb" Property="MinWidth" Value="28"/>
+                                    <Setter TargetName="PageBefore" Property="Command" Value="{x:Static ScrollBar.PageLeftCommand}"/>
+                                    <Setter TargetName="PageAfter" Property="Command" Value="{x:Static ScrollBar.PageRightCommand}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+                <Style.Triggers>
+                    <Trigger Property="Orientation" Value="Horizontal">
+                        <Setter Property="Width" Value="Auto"/>
+                        <Setter Property="Height" Value="12"/>
+                    </Trigger>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Foreground" Value="#8999C8"/>
+                    </Trigger>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Opacity" Value="0.4"/>
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+            <Style TargetType="ScrollBar" BasedOn="{StaticResource WorkspaceScrollBar}"/>
             <Style x:Key="WorkspaceWindow" TargetType="Window">
                 <Setter Property="Background" Value="{StaticResource WorkspaceBrush}"/>
                 <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
@@ -157,7 +258,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ContextMenu">
-                            <Border MinWidth="196" Margin="8,5,8,13" Padding="5" Background="White"
+                            <Border MinWidth="164" Margin="8,5,8,13" Padding="5" Background="White"
                                     BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="11">
                                 <Border.Effect>
                                     <DropShadowEffect Color="#233052" Opacity="0.2" ShadowDepth="4" BlurRadius="14"/>

@@ -251,7 +251,7 @@ namespace TagEverything.Tests
 
         private static void DeleteTestDirectory(string path)
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            TestLibrary.ClearPool(path);
             Directory.Delete(path, true);
         }
     }

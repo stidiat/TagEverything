@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using MaterialDesignThemes.Wpf;
 using Microsoft.Extensions.DependencyInjection;
 using TagEverything.UI.Helpers;
+using TagEverything.Core.Services;
 
 namespace TagEverything.UI.Controls;
 
@@ -108,7 +109,7 @@ public sealed class FilePreview : Grid
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"Preview unavailable: {ex.Message}");
+            DiagnosticLog.Default.Write("display-preview", FilePath, ex);
             if (!request.IsCancellationRequested) ScheduleRetry();
         }
         finally
@@ -149,7 +150,7 @@ public sealed class FilePreview : Grid
             _placeholder.Visibility = Visibility.Collapsed;
             return true;
         }
-        catch (Exception ex) when (ex is IOException or NotSupportedException or ArgumentException or FileFormatException)
+        catch (Exception ex) when (ex is IOException or NotSupportedException or ArgumentException or FileFormatException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             return false;
         }

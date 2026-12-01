@@ -5,6 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
         xmlns:converters="clr-namespace:TagEverything.UI.Converters"
+        xmlns:controls="clr-namespace:TagEverything.UI.Controls"
         mc:Ignorable="d"
         Title="批量修改标签" Height="520" Width="520" MinHeight="450" MinWidth="460"
         WindowStartupLocation="CenterOwner" Style="{StaticResource WorkspaceWindow}"
@@ -28,6 +29,7 @@
             <TextBlock Text="添加新标签 (空格或逗号分隔):" FontWeight="SemiBold"/>
             <TextBox x:Name="TagInputBox" KeyDown="TagInputBox_KeyDown" TextChanged="TagInputBox_TextChanged"
                      materialDesign:HintAssist.Hint="输入要添加的标签..."/>
+            <controls:TagSuggestions x:Name="TagSuggestions"/>
 
             <ItemsControl x:Name="TagsToAddList" Margin="0,8,0,0" ItemsSource="{Binding TagsToAdd}">
                 <ItemsControl.ItemsPanel>

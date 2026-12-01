@@ -106,12 +106,17 @@ public class FileExtensionSummaryTests
         await using var db = library.Open();
         var migrator = db.Database.GetService<IMigrator>();
         await migrator.MigrateAsync("20261201000100_ExportProtectionIndexes");
-        db.Files.Add(new FileRecord { OriginalName = "existing.TxT" });
-        await db.SaveChangesAsync();
+        // Seed the historical schema without relying on fields added by later models.
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO Files (OriginalName, SavedName, RelativePath, FileExtension, Size, Hash, PHash, IsVideo,
+                               AddedAt, FileCreationTime, FileModificationTime, MetadataJson, IsMissing)
+            VALUES ('existing.TxT', 'existing.TxT', 'existing.TxT', 'TxT', 0, 'legacy', 0, 0,
+                    '2026-12-01', '2026-12-01', '2026-12-01', '', 0)
+            """);
         await db.Database.MigrateAsync();
         Assert.Equal(new[] { "TXT" }, await new FileExtensionSummaryService().ReadAsync(library.Root));
         await migrator.MigrateAsync("20261201000100_ExportProtectionIndexes");
-        Assert.Equal("existing.TxT", (await db.Files.SingleAsync()).OriginalName);
+        Assert.Equal("existing.TxT", await db.Files.Select(f => f.OriginalName).SingleAsync());
         await db.Database.MigrateAsync();
         Assert.Equal(new[] { "TXT" }, await new FileExtensionSummaryService().ReadAsync(library.Root));
     }

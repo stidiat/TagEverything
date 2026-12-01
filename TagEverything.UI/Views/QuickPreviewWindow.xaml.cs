@@ -1,0 +1,312 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using TagEverything.Core.Data;
+using TagEverything.Core.Models;
+using TagEverything.Core.Services;
+using TagEverything.UI.Helpers;
+
+namespace TagEverything.UI.Views;
+
+public partial class QuickPreviewWindow : Window
+{
+    private readonly FileRecord _record;
+    private readonly string _root;
+    private readonly CancellationTokenSource _stop = new();
+    private Task _loading = Task.CompletedTask;
+    private IReadOnlyList<PreviewImage> _images = [];
+    private int _index;
+    private readonly DispatcherTimer _navigationHideTimer;
+    private bool _pointerInPreviousZone;
+    private bool _pointerInNextZone;
+    private double _zoomFactor = 1;
+    private Size _fitSize;
+    private Vector _pan;
+    private bool _isPanning;
+    private Point _panStart;
+    private Vector _panStartOffset;
+    public int PreviewCount => _images.Count;
+    public int CurrentPreviewNumber => _images.Count == 0 ? 0 : _index + 1;
+
+    public QuickPreviewWindow(FileRecord record, string root)
+    {
+        _record = record; _root = root;
+        InitializeComponent();
+        _navigationHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _navigationHideTimer.Tick += (_, _) =>
+        {
+            _navigationHideTimer.Stop();
+            if (!_pointerInPreviousZone && !_pointerInNextZone)
+                PreviousImageButton.Visibility = NextImageButton.Visibility = Visibility.Hidden;
+        };
+        FileNameText.Text = record.OriginalName;
+        FileNameText.ToolTip = record.OriginalName;
+        Title = "预览 · " + record.OriginalName;
+    }
+
+    private void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        _pointerInPreviousZone = PreviousNavigationZone.IsMouseOver;
+        _pointerInNextZone = NextNavigationZone.IsMouseOver;
+        ResetNavigationVisibility();
+        _loading = LoadImagesAsync(_stop.Token);
+    }
+
+    private void ResetNavigationVisibility()
+    {
+        PreviousImageButton.Visibility = NextImageButton.Visibility = Visibility.Visible;
+        RestartNavigationCountdown();
+    }
+
+    private void RestartNavigationCountdown()
+    {
+        _navigationHideTimer.Stop();
+        if (!_pointerInPreviousZone && !_pointerInNextZone) _navigationHideTimer.Start();
+    }
+
+    private void PreviousNavigationZone_MouseEnter(object sender, MouseEventArgs e)
+    {
+        _pointerInPreviousZone = true;
+        ResetNavigationVisibility();
+    }
+
+    private void PreviousNavigationZone_MouseLeave(object sender, MouseEventArgs e)
+    {
+        _pointerInPreviousZone = false;
+        RestartNavigationCountdown();
+    }
+
+    private void NextNavigationZone_MouseEnter(object sender, MouseEventArgs e)
+    {
+        _pointerInNextZone = true;
+        ResetNavigationVisibility();
+    }
+
+    private void NextNavigationZone_MouseLeave(object sender, MouseEventArgs e)
+    {
+        _pointerInNextZone = false;
+        RestartNavigationCountdown();
+    }
+
+    private async Task LoadImagesAsync(CancellationToken token)
+    {
+        try
+        {
+            var stored = await Task.Run(async () =>
+            {
+                await using var db = new LibraryDbContext(_root);
+                return await db.Files.AsNoTracking().Where(f => f.Id == _record.Id)
+                    .Select(f => new { f.PreviewImagesData, f.Thumbnail, f.RelativePath, f.IsMissing }).SingleOrDefaultAsync(token);
+            }, token);
+            token.ThrowIfCancellationRequested();
+            if (stored != null)
+            {
+                try { _images = PreviewImagePack.Decode(stored.PreviewImagesData); }
+                catch (InvalidDataException ex) { DiagnosticLog.Default.Write("preview-gallery", stored.RelativePath, ex); }
+                if (_images.Count == 0 && stored.Thumbnail is { Length: > 0 }) _images = [new(stored.Thumbnail)];
+                if (_images.Count == 0 && !stored.IsMissing)
+                {
+                    var path = new FileManagementService(_root).GetLibraryFilePath(stored.RelativePath);
+                    var fallback = await App.ServiceProvider.GetRequiredService<ShellPreviewService>().GetPreviewAsync(path, token);
+                    token.ThrowIfCancellationRequested();
+                    if (fallback is { Length: > 0 }) _images = [new(fallback)];
+                }
+            }
+            ShowImage(0);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Default.Write("quick-preview", _record.RelativePath, ex);
+            if (!token.IsCancellationRequested) PreviewMessage.Text = "暂时无法加载预览。\n" + ex.Message;
+        }
+    }
+
+    private void ShowImage(int index)
+    {
+        ResetNavigationVisibility();
+        var nextIndex = _images.Count == 0 ? 0 : Math.Clamp(index, 0, _images.Count - 1);
+        if (_images.Count > 0 && nextIndex == _index && PreviewImageView.Source != null) return;
+        EndPan();
+        _zoomFactor = 1; _pan = new();
+        PreviewImageView.Source = null;
+        UpdateImageLayout();
+        if (_images.Count == 0)
+        {
+            PreviewMessage.Text = "此文件暂无可用预览。";
+            PositionText.Text = "0 张预览图";
+            return;
+        }
+        _index = nextIndex;
+        var image = _images[_index];
+        try
+        {
+            using var input = new MemoryStream(image.Data.ToArray(), false);
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.DecodePixelWidth = 1280;
+            bitmap.StreamSource = input; bitmap.EndInit(); bitmap.Freeze();
+            PreviewImageView.Source = bitmap;
+            PreviewMessage.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            DiagnosticLog.Default.Write("quick-preview-image", _record.RelativePath, ex);
+            PreviewMessage.Text = "这张预览图无法读取。";
+            PreviewMessage.Visibility = Visibility.Visible;
+        }
+        UpdateImageLayout();
+        PositionText.Text = $"第 {_index + 1} / {_images.Count} 张" + (image.TimeSeconds is double seconds ? $" · 视频位置 {seconds:0.##} 秒" : "");
+        PreviousImageButton.IsEnabled = _index > 0;
+        NextImageButton.IsEnabled = _index + 1 < _images.Count;
+    }
+
+    private void ImageViewport_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        EndPan();
+        UpdateImageLayout();
+    }
+
+    private void UpdateImageLayout()
+    {
+        if (PreviewImageView.Source is BitmapSource source && ImageViewport.ActualWidth > 0 && ImageViewport.ActualHeight > 0)
+        {
+            var fit = Math.Min(ImageViewport.ActualWidth / source.Width, ImageViewport.ActualHeight / source.Height);
+            _fitSize = new(source.Width * fit, source.Height * fit);
+        }
+        else _fitSize = new(0, 0);
+        PreviewImageView.Width = _fitSize.Width; PreviewImageView.Height = _fitSize.Height;
+        Canvas.SetLeft(PreviewImageView, (ImageViewport.ActualWidth - _fitSize.Width) / 2);
+        Canvas.SetTop(PreviewImageView, (ImageViewport.ActualHeight - _fitSize.Height) / 2);
+        ApplyImageTransform();
+    }
+
+    private Vector PanLimits => new(Math.Max(0, (_fitSize.Width * _zoomFactor - ImageViewport.ActualWidth) / 2),
+        Math.Max(0, (_fitSize.Height * _zoomFactor - ImageViewport.ActualHeight) / 2));
+
+    private void ApplyImageTransform()
+    {
+        var limits = PanLimits;
+        _pan = new(Math.Clamp(_pan.X, -limits.X, limits.X), Math.Clamp(_pan.Y, -limits.Y, limits.Y));
+        PreviewZoom.ScaleX = PreviewZoom.ScaleY = _zoomFactor;
+        PreviewPan.X = _pan.X; PreviewPan.Y = _pan.Y;
+        ResetZoomButton.Content = $"{_zoomFactor * 100:0}%";
+        ResetZoomButton.IsEnabled = PreviewImageView.Source != null;
+        PreviewArea.Cursor = _isPanning || limits.X > .5 || limits.Y > .5 ? Cursors.SizeAll : Cursors.Arrow;
+    }
+
+    private void PreviewArea_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (PreviewImageView.Source == null) return;
+        var zoom = Math.Clamp(_zoomFactor + e.Delta / 1200d, .5, 5);
+        // Keep the point under the mouse stationary, except where image bounds require centering/clamping.
+        var pointer = e.GetPosition(ImageViewport);
+        var anchor = new Vector(Math.Clamp(pointer.X, 0, ImageViewport.ActualWidth) - ImageViewport.ActualWidth / 2,
+            Math.Clamp(pointer.Y, 0, ImageViewport.ActualHeight) - ImageViewport.ActualHeight / 2);
+        _pan = anchor - (anchor - _pan) * (zoom / _zoomFactor);
+        _zoomFactor = zoom;
+        ApplyImageTransform();
+        if (_isPanning) { _panStart = e.GetPosition(PreviewArea); _panStartOffset = _pan; }
+        e.Handled = true;
+    }
+
+    private void PreviewArea_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var limits = PanLimits;
+        if (PreviewImageView.Source == null || (limits.X <= .5 && limits.Y <= .5)) return;
+        // Navigation buttons retain their own clicks even though their hover zones overlay the image.
+        for (var element = e.OriginalSource as DependencyObject; element != null && element != PreviewArea;
+             element = element is Visual ? VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element))
+            if (element is ButtonBase) return;
+        _panStart = e.GetPosition(PreviewArea); _panStartOffset = _pan;
+        _isPanning = PreviewArea.CaptureMouse();
+        if (!_isPanning) return;
+        ApplyImageTransform();
+        UpdatePointerNavigation(_panStart);
+        e.Handled = true;
+    }
+
+    private void UpdatePan(Point position)
+    {
+        if (!_isPanning) return;
+        _pan = _panStartOffset + (position - _panStart);
+        ApplyImageTransform();
+    }
+
+    private void UpdatePointerNavigation(Point position)
+    {
+        var inside = position.X >= 0 && position.Y >= 0 && position.X <= PreviewArea.ActualWidth && position.Y <= PreviewArea.ActualHeight;
+        var previous = inside && position.X < PreviewArea.ActualWidth / 10;
+        var next = inside && position.X >= PreviewArea.ActualWidth * .9;
+        if (previous == _pointerInPreviousZone && next == _pointerInNextZone) return;
+        _pointerInPreviousZone = previous; _pointerInNextZone = next;
+        if (previous || next) ResetNavigationVisibility();
+        else RestartNavigationCountdown();
+    }
+
+    private void PreviewArea_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_isPanning) return;
+        var position = e.GetPosition(PreviewArea);
+        UpdatePointerNavigation(position);
+        if (e.LeftButton != MouseButtonState.Pressed) { EndPan(); return; }
+        UpdatePan(position);
+        e.Handled = true;
+    }
+
+    private void PreviewArea_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_isPanning) return;
+        EndPan(); e.Handled = true;
+    }
+
+    private void PreviewArea_LostMouseCapture(object sender, MouseEventArgs e) => EndPan();
+
+    private void EndPan(bool updateNavigation = true)
+    {
+        if (!_isPanning) return;
+        _isPanning = false;
+        if (PreviewArea.IsMouseCaptured) PreviewArea.ReleaseMouseCapture();
+        ApplyImageTransform();
+        if (updateNavigation) UpdatePointerNavigation(Mouse.GetPosition(PreviewArea));
+    }
+
+    private void ResetZoom_Click(object sender, RoutedEventArgs e)
+    {
+        EndPan(); _zoomFactor = 1; _pan = new(); UpdateImageLayout();
+    }
+
+    private void PreviousImage_Click(object sender, RoutedEventArgs e) => ShowImage(_index - 1);
+    private void NextImage_Click(object sender, RoutedEventArgs e) => ShowImage(_index + 1);
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.None) return;
+        switch (e.Key)
+        {
+            case Key.Left: case Key.PageUp: ShowImage(_index - 1); break;
+            case Key.Right: case Key.PageDown: ShowImage(_index + 1); break;
+            case Key.Home: ShowImage(0); break;
+            case Key.End: ShowImage(_images.Count - 1); break;
+            case Key.Escape: case Key.Space: if (!e.IsRepeat) Close(); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        EndPan(false);
+        _navigationHideTimer.Stop();
+        _stop.Cancel();
+        _ = _loading.ContinueWith(_ => _stop.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        PreviewImageView.Source = null; _images = [];
+        base.OnClosed(e);
+    }
+}

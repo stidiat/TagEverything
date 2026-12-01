@@ -11,6 +11,7 @@ public sealed class VirtualizingTilePanel : VirtualizingPanel, IScrollInfo
     public double ItemWidth { get; set; } = 236;
     public double ItemHeight { get; set; } = 296;
     private int _columns = 1;
+    private double _horizontalInset;
     public ScrollViewer? ScrollOwner { get; set; }
     public bool CanHorizontallyScroll { get; set; }
     public bool CanVerticallyScroll { get; set; } = true;
@@ -21,6 +22,9 @@ public sealed class VirtualizingTilePanel : VirtualizingPanel, IScrollInfo
     public double HorizontalOffset => 0;
     public double VerticalOffset { get; private set; }
 
+    public Rect GetItemBounds(int index) => new(_horizontalInset + index % _columns * ItemWidth,
+        index / _columns * ItemHeight - VerticalOffset, ItemWidth, ItemHeight);
+
     protected override Size MeasureOverride(Size available)
     {
         var owner = ItemsControl.GetItemsOwner(this);
@@ -28,38 +32,45 @@ public sealed class VirtualizingTilePanel : VirtualizingPanel, IScrollInfo
         ViewportWidth = double.IsInfinity(available.Width) ? ItemWidth : Math.Max(1, available.Width);
         ViewportHeight = double.IsInfinity(available.Height) ? 600 : Math.Max(0, available.Height);
         _columns = Math.Max(1, (int)(ViewportWidth / ItemWidth));
+        _horizontalInset = Math.Max(0, (ViewportWidth - Math.Min(_columns, owner.Items.Count) * ItemWidth) / 2);
         ExtentWidth = ViewportWidth;
         ExtentHeight = Math.Ceiling(owner.Items.Count / (double)_columns) * ItemHeight;
         VerticalOffset = Math.Clamp(VerticalOffset, 0, Math.Max(0, ExtentHeight - ViewportHeight));
         var first = Math.Max(0, ((int)(VerticalOffset / ItemHeight) - 1) * _columns);
         var last = Math.Min(owner.Items.Count - 1, ((int)Math.Ceiling((VerticalOffset + ViewportHeight) / ItemHeight) + 1) * _columns - 1);
+        _ = InternalChildren;
         var generator = ItemContainerGenerator;
-        for (var i = InternalChildren.Count - 1; i >= 0; i--)
+        // Selection can generate containers without adding them to our visual children.
+        // Recycle those too, otherwise ScrollIntoView may find a detached container and never scroll.
+        for (var index = owner.Items.Count - 1; index >= 0; index--)
         {
-            var index = owner.ItemContainerGenerator.IndexFromContainer(InternalChildren[i]);
-            if (index < first || index > last)
+            if ((index < first || index > last) && owner.ItemContainerGenerator.ContainerFromIndex(index) is UIElement child)
             {
-                var position = new GeneratorPosition(i, 0);
+                var position = generator.GeneratorPositionFromIndex(index);
                 if (generator is IRecyclingItemContainerGenerator recycling) recycling.Recycle(position, 1);
                 else generator.Remove(position, 1);
-                RemoveInternalChildRange(i, 1);
+                var childIndex = InternalChildren.IndexOf(child);
+                if (childIndex >= 0) RemoveInternalChildRange(childIndex, 1);
             }
         }
         if (last >= first)
         {
             var position = generator.GeneratorPositionFromIndex(first);
-            var childIndex = position.Offset == 0 ? position.Index : position.Index + 1;
+            var childIndex = 0;
             using (generator.StartAt(position, GeneratorDirection.Forward, true))
             {
                 for (var index = first; index <= last; index++, childIndex++)
                 {
                     var child = (UIElement)generator.GenerateNext(out var newlyRealized);
-                    if (newlyRealized)
+                    if (childIndex >= InternalChildren.Count || !ReferenceEquals(InternalChildren[childIndex], child))
                     {
+                        var previousIndex = InternalChildren.IndexOf(child);
+                        if (previousIndex >= 0) RemoveInternalChildRange(previousIndex, 1);
                         if (childIndex >= InternalChildren.Count) AddInternalChild(child);
                         else InsertInternalChild(childIndex, child);
                         generator.PrepareItemContainer(child);
                     }
+                    else if (newlyRealized) generator.PrepareItemContainer(child);
                     child.Measure(new(ItemWidth, ItemHeight));
                 }
             }
@@ -74,7 +85,7 @@ public sealed class VirtualizingTilePanel : VirtualizingPanel, IScrollInfo
         foreach (UIElement child in InternalChildren)
         {
             var index = owner.ItemContainerGenerator.IndexFromContainer(child);
-            child.Arrange(new Rect(index % _columns * ItemWidth, index / _columns * ItemHeight - VerticalOffset, ItemWidth, ItemHeight));
+            child.Arrange(GetItemBounds(index));
         }
         return finalSize;
     }

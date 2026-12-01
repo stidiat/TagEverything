@@ -9,6 +9,7 @@ namespace TagEverything.Core.Models
         public string FileHash { get; set; } = string.Empty;
         public ulong PHash { get; set; }
         public byte[]? Thumbnail { get; set; }
+        public byte[]? PreviewImagesData { get; set; }
         public bool IsVideo { get; set; }
         public string MetadataJson { get; set; } = string.Empty;
         public long Size { get; set; }

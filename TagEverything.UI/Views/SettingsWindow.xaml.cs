@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +14,22 @@ namespace TagEverything.UI.Views
         private CancellationTokenSource? _maintenanceStop;
         private bool _canCancel;
         public bool PathChanged { get; private set; } = false;
+        public bool LibraryUpdated { get; private set; }
+        private string _videoPreviewImageCountText = "1";
+        public string VideoPreviewImageCountText
+        {
+            get => _videoPreviewImageCountText;
+            set
+            {
+                _videoPreviewImageCountText = value;
+                if (TryPreviewCount(out var count)) App.Settings.Current.VideoPreviewImageCount = count;
+                OnPropertyChanged(); OnPropertyChanged(nameof(IsVideoPreviewCountValid)); OnPropertyChanged(nameof(VideoPreviewCountError));
+            }
+        }
+        private bool TryPreviewCount(out int count) => int.TryParse(_videoPreviewImageCountText.Trim(), NumberStyles.None,
+            CultureInfo.InvariantCulture, out count) && count > 0;
+        public bool IsVideoPreviewCountValid => TryPreviewCount(out _);
+        public string VideoPreviewCountError => IsVideoPreviewCountValid ? "" : "请输入大于 0 的整数。";
         public int SimilarityThreshold
         {
             get => App.Settings.Current.SimilarityThreshold;
@@ -31,13 +48,14 @@ namespace TagEverything.UI.Views
 
         public SettingsWindow()
         {
+            _videoPreviewImageCountText = App.Settings.Current.VideoPreviewImageCount.ToString(CultureInfo.InvariantCulture);
             InitializeComponent();
             DataContext = this;
         }
 
         private async void ChangePath_Click(object sender, RoutedEventArgs e)
         {
-            if (_switching) return;
+            if (_switching || !IsVideoPreviewCountValid) return;
             var dialog = new Ookii.Dialogs.Wpf.VistaFolderBrowserDialog
             {
                 Description = "选择新的库文件夹",
@@ -51,9 +69,9 @@ namespace TagEverything.UI.Views
 
         private async Task SwitchLibraryAsync(string destination)
         {
+            if (_switching || !IsVideoPreviewCountValid) return;
             _switching = true;
             SettingsBody.IsEnabled = false;
-            ChangePathButton.IsEnabled = false;
             try
             {
                 var previousPath = App.Settings.Current.LibraryPath;
@@ -79,11 +97,37 @@ namespace TagEverything.UI.Views
             {
                 _switching = false;
                 SettingsBody.IsEnabled = true;
-                ChangePathButton.IsEnabled = true;
             }
         }
 
         private void Close_Click(object sender, RoutedEventArgs e) => Close();
+
+        private async void DeepCheck_Click(object sender, RoutedEventArgs e) => await RunLibraryCheckAsync(false);
+        private async void RepairPreviews_Click(object sender, RoutedEventArgs e) => await RunLibraryCheckAsync(true);
+
+        private Task RunLibraryCheckAsync(bool repairPreviews) => RunOperationAsync(async (token, progress) =>
+        {
+            var monitor = App.ServiceProvider.GetRequiredService<LibraryMonitorService>();
+            var filesToCheck = 0;
+            var scanProgress = new InlineProgress<LibraryScanProgress>(p =>
+            {
+                filesToCheck = Math.Max(filesToCheck, p.Total);
+                progress.Report(new(p.Total == 0 ? p.Stage : $"{p.Stage} {p.Completed}/{p.Total}", p.Percent, Detail: p.FileName));
+            });
+            try
+            {
+                if (repairPreviews) await monitor.RetryFailedPreviewsAsync(scanProgress, token);
+                else await monitor.ReconcileAsync(true, scanProgress, token);
+                return repairPreviews ? filesToCheck == 0 ? "没有需要修复的预览" : "预览修复完成。" : "深度核对完成。";
+            }
+            finally
+            {
+                // A canceled scan may already have updated some files.
+                LibraryUpdated = true;
+                App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ThumbnailStoreService>().ClearCache();
+                App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ShellPreviewService>().ClearCache();
+            }
+        }, repairPreviews ? "修复预览失败" : "深度核对失败");
 
         private async void Backup_Click(object sender, RoutedEventArgs e)
         {
@@ -166,17 +210,20 @@ namespace TagEverything.UI.Views
         {
             if (!_canCancel || _maintenanceStop == null) return;
             _maintenanceStop.Cancel(); CancelMaintenanceButton.IsEnabled = false;
-            MaintenanceStatus.Text = "正在取消并清理临时文件…";
+            MaintenanceStatus.Text = "正在取消，请稍候…";
         }
 
-        private async Task RunBackupOperationAsync(Func<CancellationToken, IProgress<BackupProgress>, Task<string>> action)
+        private Task RunBackupOperationAsync(Func<CancellationToken, IProgress<BackupProgress>, Task<string>> action)
+            => RunOperationAsync(action, "备份与迁移");
+
+        private async Task RunOperationAsync(Func<CancellationToken, IProgress<BackupProgress>, Task<string>> action, string errorTitle)
         {
-            if (_switching) return;
+            if (_switching || !IsVideoPreviewCountValid) return;
             using var stop = new CancellationTokenSource();
             var progress = BeginMaintenance(stop);
             try { MaintenanceStatus.Text = await action(stop.Token, progress); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { MaintenanceStatus.Text = "操作已取消。"; }
-            catch (Exception ex) { MaintenanceStatus.Text = "操作失败：" + ex.Message; PromptWindow.ShowError(ex.Message, "备份与迁移", this); }
+            catch (Exception ex) { MaintenanceStatus.Text = "操作失败：" + ex.Message; PromptWindow.ShowError(ex.Message, errorTitle, this); }
             finally { EndMaintenance(); }
         }
 
@@ -189,6 +236,13 @@ namespace TagEverything.UI.Views
             }
             else
             {
+                if (!IsVideoPreviewCountValid)
+                {
+                    e.Cancel = true;
+                    VideoPreviewCountInput.Focus();
+                    base.OnClosing(e);
+                    return;
+                }
                 try { App.Settings.Save(); }
                 catch (Exception ex) { e.Cancel = true; PromptWindow.ShowError(ex.Message, "保存设置失败", this); }
             }

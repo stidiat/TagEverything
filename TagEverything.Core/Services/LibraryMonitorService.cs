@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
 using TagEverything.Core.Data;
 using TagEverything.Core.Models;
+using Newtonsoft.Json.Linq;
 
 namespace TagEverything.Core.Services;
 
@@ -17,13 +18,14 @@ public sealed record LibraryScanProgress(string Stage, int Completed, int Total,
 
 public sealed class LibraryMonitorService : IDisposable
 {
-    private sealed record Change(string Root, string? OldPath = null, string? NewPath = null, bool Full = false);
+    private sealed record Change(string Root, string? OldPath = null, string? NewPath = null, bool Full = false, bool RetryPreviews = false);
     private string _root;
     private readonly FileSystemWatcher _watcher;
     private readonly Channel<Change> _changes = Channel.CreateBounded<Change>(new BoundedChannelOptions(2048) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _worker;
     private readonly ImportAnalysisService _analysis;
+    private readonly SemaphoreSlim _scanGate = new(1, 1);
     private bool _disposed;
     private int _fullRescan;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _retries = new(StringComparer.OrdinalIgnoreCase);
@@ -102,16 +104,30 @@ public sealed class LibraryMonitorService : IDisposable
     }
     public void RequestRefresh() => Write(new(_root));
 
+    public Task RetryFailedPreviewsAsync(IProgress<LibraryScanProgress>? progress = null, CancellationToken token = default)
+    {
+        var root = _root;
+        return Task.Run(() => ReconcileAsync(root, [new(root, RetryPreviews: true)], token, progress), token);
+    }
+
     private async Task ReconcileAsync(string root, List<Change> batch, CancellationToken token, IProgress<LibraryScanProgress>? progress = null)
     {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, _stop.Token);
+        await _scanGate.WaitAsync(cancellation.Token);
+        try { await ReconcileCoreAsync(root, batch, cancellation.Token, progress); }
+        catch (OperationCanceledException) when (root != _root || _disposed) { }
+        finally { _scanGate.Release(); }
+    }
+
+    private async Task ReconcileCoreAsync(string root, List<Change> batch, CancellationToken token, IProgress<LibraryScanProgress>? progress)
+    {
         progress?.Report(new("等待库写入完成", 0, 0));
-        using var lease = await LibraryWriteLock.AcquireAsync(root, token);
+        using var lease = new LibraryScanLease(root, () => root == _root && !_disposed, token);
+        await lease.AcquireAsync();
         progress?.Report(new("读取目录与文件记录", 0, 0));
         if (root != _root || _disposed) return;
-        var operations = LibraryPaths.Internal(root, ".operations");
-        if (Directory.Exists(operations) && Directory.EnumerateFiles(operations, "*.json").Any())
-            throw new IOException("库中有待恢复操作，请重新打开库完成恢复后再同步。");
         await using var db = new LibraryDbContext(root);
+        var retryPreviews = batch.All(c => c.RetryPreviews);
         var scopes = CollapseScopes(batch.SelectMany(c => new[] { c.OldPath, c.NewPath })
             .OfType<string>().Select(p => Path.GetFullPath(p)));
         var scanAll = batch.Any(c => c.Full || (c.OldPath == null && c.NewPath == null)) ||
@@ -126,41 +142,34 @@ public sealed class LibraryMonitorService : IDisposable
             var extension = FileRecord.GetFileExtension(name);
             // A preceding batch may have observed the disappearance before this rename arrived.
             // Recover those missing rows only after verifying content at the destination.
-            var verifiedMissing = new List<int>();
-            var missingRenamed = await db.Files.AsNoTracking().Where(f => f.IsMissing &&
+            var renamedRecords = await Inventory(db).Where(f =>
                 (EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative || f.RelativePath.StartsWith(prefix)))
-                .Select(f => new { f.Id, f.RelativePath, f.Hash }).ToListAsync(token);
-            foreach (var record in missingRenamed)
+                .ToListAsync(token);
+            foreach (var record in renamedRecords)
             {
                 try
                 {
                     var relative = newRelative + record.RelativePath[oldRelative.Length..];
                     var path = LibraryPaths.Resolve(root, relative, contentOnly: true);
                     using var file = WindowsFiles.OpenRead(path);
-                    if (await HashService.CalculateSha256Async(file, token) == record.Hash) verifiedMissing.Add(record.Id);
+                    if (record.IsMissing && await lease.ReadAsync(() => HashService.CalculateSha256Async(file, token)) != record.Hash) continue;
+                    await Unchanged(db, record).ExecuteUpdateAsync(s => s
+                        .SetProperty(f => f.SavedName, record.RelativePath.Equals(oldRelative, StringComparison.OrdinalIgnoreCase) ? name : Path.GetFileName(relative))
+                        .SetProperty(f => f.OriginalName, f => EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative ? name : f.OriginalName)
+                        .SetProperty(f => f.FileExtension, f => EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative ? extension : f.FileExtension)
+                        .SetProperty(f => f.RelativePath, relative), token);
                 }
-                catch (IOException ex)
+                catch (IOException ex) when (lease.IsHeld)
                 {
                     var attempts = _retries.AddOrUpdate(change.NewPath!, 1, (_, value) => value + 1);
                     if (attempts <= 3) Write(change);
                     else if (attempts == 4) MonitoringError?.Invoke(this, new("重命名文件暂时无法核验", ex));
                 }
             }
-            await db.Files.Where(f => (!f.IsMissing || verifiedMissing.Contains(f.Id)) &&
-                    (EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative || f.RelativePath.StartsWith(prefix)))
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(f => f.SavedName, f => EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative ? name : f.SavedName)
-                    .SetProperty(f => f.OriginalName, f => EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative ? name : f.OriginalName)
-                    .SetProperty(f => f.FileExtension, f => EF.Functions.Collate(f.RelativePath, "NOCASE") == oldRelative ? extension : f.FileExtension)
-                    .SetProperty(f => f.RelativePath, f => newRelative + f.RelativePath.Substring(oldRelative.Length)), token);
         }
         db.ChangeTracker.Clear();
         // Exclude BLOBs from the inventory query.
-        var inventoryQuery = db.Files.AsNoTracking().Select(f => new FileRecord
-        {
-            Id = f.Id, RelativePath = f.RelativePath, Size = f.Size, FileModificationTime = f.FileModificationTime,
-            Hash = f.Hash, IsMissing = f.IsMissing, FileIdentity = f.FileIdentity
-        });
+        var inventoryQuery = Inventory(db);
         var inventory = new List<FileRecord>();
         if (scanAll) inventory = await inventoryQuery.ToListAsync(token);
         else
@@ -174,40 +183,53 @@ public sealed class LibraryMonitorService : IDisposable
             }
             inventory = inventory.DistinctBy(f => f.Id).ToList();
         }
-        var filesOnDisk = (scanAll ? EnumerateExternalFiles(root, token: token) : EnumerateAffectedFiles(root, scopes, token))
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (retryPreviews) inventory = inventory.Where(f => HasRetryablePreviewFailure(f.MetadataJson)).ToList();
+        var filesOnDisk = retryPreviews ? [] : await lease.ReadAsync(() => Task.FromResult(
+            (scanAll ? EnumerateExternalFiles(root, token: token) : EnumerateAffectedFiles(root, scopes, token))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList()));
         var managedPaths = inventory.Select(f => Path.GetFullPath(Path.Combine(root, f.RelativePath))).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var availablePaths = inventory.ToDictionary(f => f.Id, f => FindContentPath(root, f.RelativePath));
+        var availablePaths = await lease.ReadAsync(() => Task.FromResult(
+            inventory.ToDictionary(f => f.Id, f => FindContentPath(root, f.RelativePath))));
         var missing = inventory.Where(f => availablePaths[f.Id] == null).ToList();
-        if (scanAll && missing.Count > 0)
+        if (!retryPreviews && scanAll && missing.Count > 0)
         {
             // Recover offline/missed renames only for an unambiguous content hash match.
             var missingByHash = missing.GroupBy(f => f.Hash).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
             var missingSizes = missingByHash.Values.Select(f => f.Size).ToHashSet();
             var candidates = new Dictionary<string, List<string>>();
-            foreach (var path in filesOnDisk.Where(p => !managedPaths.Contains(p)))
+            await lease.ReadAsync(async () =>
             {
-                try
+                foreach (var path in filesOnDisk.Where(p => !managedPaths.Contains(p)))
                 {
-                    if (!missingSizes.Contains(new FileInfo(path).Length)) continue;
-                    var safePath = LibraryPaths.Resolve(root, Path.GetRelativePath(root, path), contentOnly: true);
-                    using var file = WindowsFiles.OpenRead(safePath);
-                    var hash = await HashService.CalculateSha256Async(file, token);
-                    if (missingByHash.ContainsKey(hash)) { if (!candidates.TryGetValue(hash, out var list)) candidates[hash] = list = []; list.Add(path); }
+                    try
+                    {
+                        if (!missingSizes.Contains(new FileInfo(path).Length)) continue;
+                        var safePath = LibraryPaths.Resolve(root, Path.GetRelativePath(root, path), contentOnly: true);
+                        using var file = WindowsFiles.OpenRead(safePath);
+                        var hash = await HashService.CalculateSha256Async(file, token);
+                        if (missingByHash.ContainsKey(hash)) { if (!candidates.TryGetValue(hash, out var list)) candidates[hash] = list = []; list.Add(path); }
+                    }
+                    catch (IOException) { }
                 }
-                catch (IOException) { }
-            }
+                return true;
+            });
             foreach (var pair in candidates.Where(p => p.Value.Count == 1))
             {
                 var record = missingByHash[pair.Key];
                 var relative = Path.GetRelativePath(root, pair.Value[0]);
                 var extension = FileRecord.GetFileExtension(Path.GetFileName(relative));
-                availablePaths[record.Id] = FindContentPath(root, relative);
-                if (availablePaths[record.Id] == null) continue;
-                await db.Files.Where(f => f.Id == record.Id).ExecuteUpdateAsync(s => s.SetProperty(f => f.RelativePath, relative)
+                var candidatePath = FindContentPath(root, relative);
+                if (candidatePath == null) continue;
+                using var file = WindowsFiles.OpenRead(candidatePath);
+                if (await lease.ReadAsync(() => HashService.CalculateSha256Async(file, token)) != record.Hash ||
+                    FindContentPath(root, record.RelativePath) != null ||
+                    await db.Files.AnyAsync(f => EF.Functions.Collate(f.RelativePath, "NOCASE") == relative, token)) continue;
+                var updated = await Unchanged(db, record).ExecuteUpdateAsync(s => s.SetProperty(f => f.RelativePath, relative)
                     .SetProperty(f => f.SavedName, Path.GetFileName(relative)).SetProperty(f => f.OriginalName, Path.GetFileName(relative))
                     .SetProperty(f => f.FileExtension, extension)
                     .SetProperty(f => f.IsMissing, true), token);
+                if (updated == 0) continue;
+                availablePaths[record.Id] = candidatePath;
                 record.RelativePath = relative;
                 record.IsMissing = true;
             }
@@ -219,39 +241,71 @@ public sealed class LibraryMonitorService : IDisposable
         foreach (var record in inventory)
         {
             token.ThrowIfCancellationRequested();
-            progress?.Report(new(full ? "深度核对" : "检查文件变化", completed++, inventory.Count, record.RelativePath));
+            // Even an unchanged large inventory yields between small batches of filesystem checks.
+            if (completed > 0 && completed % 32 == 0)
+                await lease.ReadAsync(async () => { await Task.Yield(); return true; });
+            progress?.Report(new(retryPreviews ? "修复预览" : full ? "深度核对" : "检查文件变化", completed++, inventory.Count, record.RelativePath));
             if (root != _root || _disposed) return;
             var path = availablePaths[record.Id];
             if (path == null)
             {
-                if (!record.IsMissing)
-                    await db.Files.Where(f => f.Id == record.Id).ExecuteUpdateAsync(s => s.SetProperty(f => f.IsMissing, true), token);
-                continue;
+                path = FindContentPath(root, record.RelativePath);
+                if (path == null)
+                {
+                    if (!record.IsMissing)
+                        await Unchanged(db, record).ExecuteUpdateAsync(s => s.SetProperty(f => f.IsMissing, true), token);
+                    continue;
+                }
             }
             paths.Add(path);
             try
             {
-                using var file = WindowsFiles.OpenRead(path);
-                var identity = WindowsFiles.Identity(file.SafeFileHandle);
-                if (record.IsMissing && await HashService.CalculateSha256Async(file, token) != record.Hash) continue;
-                if (record.IsMissing || full || touched.Contains(path) || file.Length != record.Size ||
-                    File.GetLastWriteTimeUtc(file.SafeFileHandle) != record.FileModificationTime ||
+                string? identity;
+                long size;
+                DateTime modified;
+                using (var file = WindowsFiles.OpenRead(path))
+                {
+                    identity = WindowsFiles.Identity(file.SafeFileHandle);
+                    size = file.Length;
+                    modified = File.GetLastWriteTimeUtc(file.SafeFileHandle);
+                }
+                if (record.IsMissing || full || retryPreviews || NeedsVisualUpgrade(record) || touched.Contains(path) || size != record.Size ||
+                    modified != record.FileModificationTime ||
                     (record.FileIdentity != null && record.FileIdentity != identity))
                 {
-                    var result = await _analysis.AnalyzeAsync(path, token: token);
-                    await db.Files.Where(f => f.Id == record.Id).ExecuteUpdateAsync(s => s
+                    // Do not hold a file handle throughout decoding: deletion of this very
+                    // record must also be able to proceed while the write lock is yielded.
+                    var result = await lease.ReadAsync(() => _analysis.AnalyzeAsync(path, token: token));
+                    if (record.IsMissing && result.FileHash != record.Hash) continue;
+                    // Re-resolve ancestors after yielding. A renamed/replaced parent must not
+                    // receive results calculated from the former file at this pathname.
+                    var currentPath = LibraryPaths.Resolve(root, record.RelativePath, contentOnly: true);
+                    using var currentFile = WindowsFiles.OpenRead(currentPath);
+                    if (currentFile.Length != result.Size || File.GetLastWriteTimeUtc(currentFile.SafeFileHandle) != result.LastWriteTime ||
+                        WindowsFiles.Identity(currentFile.SafeFileHandle) != identity) { Write(new(root)); continue; }
+                    await Unchanged(db, record).ExecuteUpdateAsync(s => s
                         .SetProperty(f => f.Size, result.Size).SetProperty(f => f.Hash, result.FileHash)
                         .SetProperty(f => f.IsMissing, false).SetProperty(f => f.FileIdentity, identity)
                         .SetProperty(f => f.FileCreationTime, result.CreationTime.ToUniversalTime())
                         .SetProperty(f => f.FileModificationTime, result.LastWriteTime.ToUniversalTime())
                         .SetProperty(f => f.MetadataJson, result.MetadataJson).SetProperty(f => f.IsVideo, result.IsVideo)
-                        .SetProperty(f => f.PHash, result.PHash).SetProperty(f => f.Thumbnail, result.Thumbnail), token);
+                        .SetProperty(f => f.PHash, result.PHash).SetProperty(f => f.Thumbnail, result.Thumbnail)
+                        .SetProperty(f => f.PreviewImagesData, result.PreviewImagesData), token);
                 }
-                else if (record.FileIdentity == null && identity != null &&
-                    await HashService.CalculateSha256Async(file, token) == record.Hash)
-                    await db.Files.Where(f => f.Id == record.Id).ExecuteUpdateAsync(s => s.SetProperty(f => f.FileIdentity, identity), token);
+                else if (record.FileIdentity == null && identity != null)
+                {
+                    var hash = await lease.ReadAsync(async () =>
+                    {
+                        using var input = WindowsFiles.OpenRead(LibraryPaths.Resolve(root, record.RelativePath, contentOnly: true));
+                        return await HashService.CalculateSha256Async(input, token);
+                    });
+                    using var current = WindowsFiles.OpenRead(LibraryPaths.Resolve(root, record.RelativePath, contentOnly: true));
+                    if (hash == record.Hash && current.Length == size && File.GetLastWriteTimeUtc(current.SafeFileHandle) == modified &&
+                        WindowsFiles.Identity(current.SafeFileHandle) == identity)
+                        await Unchanged(db, record).ExecuteUpdateAsync(s => s.SetProperty(f => f.FileIdentity, identity), token);
+                }
             }
-            catch (IOException ex)
+            catch (IOException ex) when (lease.IsHeld)
             {
                 var attempts = _retries.AddOrUpdate(path, 1, (_, value) => value + 1);
                 if (attempts <= 3) Write(new(root, NewPath: path));
@@ -259,14 +313,48 @@ public sealed class LibraryMonitorService : IDisposable
             }
         }
         // Metadata/path changes cannot create orphan tags; avoid global cleanup for each event.
-        if (scanAll) await db.Tags.Where(t => !t.Files.Any()).ExecuteDeleteAsync(token);
-        if (root == _root)
+        if (!retryPreviews && scanAll) await db.Tags.Where(t => !t.Files.Any()).ExecuteDeleteAsync(token);
+        if (!retryPreviews && root == _root)
         {
+            // Imports/deletes may have committed while analysis was running.
+            paths = (await db.Files.Select(f => f.RelativePath).ToListAsync(token))
+                .Select(p => Path.GetFullPath(Path.Combine(root, p))).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var untouched = scanAll ? Enumerable.Empty<string>() : UntrackedFiles.Where(p => !scopes.Any(scope => IsWithin(p, scope)));
-            UntrackedFiles = untouched.Concat(filesOnDisk.Where(p => !paths.Contains(Path.GetFullPath(p))))
+            UntrackedFiles = untouched.Concat(filesOnDisk.Where(p => File.Exists(p) && !paths.Contains(Path.GetFullPath(p))))
                 .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
         }
         progress?.Report(new("核对完成", inventory.Count, inventory.Count));
+    }
+
+    private static IQueryable<FileRecord> Inventory(LibraryDbContext db) => db.Files.AsNoTracking().Select(f => new FileRecord
+    {
+        Id = f.Id, RelativePath = f.RelativePath, Size = f.Size, FileModificationTime = f.FileModificationTime,
+        Hash = f.Hash, IsMissing = f.IsMissing, FileIdentity = f.FileIdentity, MetadataJson = f.MetadataJson,
+        IsVideo = f.IsVideo, AddedAt = f.AddedAt
+    });
+
+    private static IQueryable<FileRecord> Unchanged(LibraryDbContext db, FileRecord record) => db.Files.Where(f =>
+        f.Id == record.Id && f.RelativePath == record.RelativePath && f.Hash == record.Hash && f.Size == record.Size &&
+        f.FileModificationTime == record.FileModificationTime && f.FileIdentity == record.FileIdentity &&
+        f.IsMissing == record.IsMissing && f.AddedAt == record.AddedAt && f.MetadataJson == record.MetadataJson);
+
+    private static bool NeedsVisualUpgrade(FileRecord record)
+    {
+        if (record.IsVideo || !MetadataExtractionService.IsSupportedImage(Path.GetExtension(record.RelativePath))) return false;
+        try { return JObject.Parse(record.MetadataJson)["VisualAlgorithm"]?.Value<string>() != MetadataExtractionService.VisualAlgorithm; }
+        catch (Newtonsoft.Json.JsonException) { return true; }
+    }
+
+    private static bool HasRetryablePreviewFailure(string metadata)
+    {
+        try
+        {
+            var json = JObject.Parse(metadata);
+            return json["PreviewStatus"] is { Type: Newtonsoft.Json.Linq.JTokenType.String } status && status.Value<string>() == "Failed" &&
+                json["PreviewError"] is JObject error && error["Retryable"] is { Type: Newtonsoft.Json.Linq.JTokenType.Boolean } retryable &&
+                retryable.Value<bool>();
+        }
+        catch (Newtonsoft.Json.JsonException) { return false; }
     }
 
     private static bool IsWithin(string path, string scope) => path.Equals(scope, StringComparison.OrdinalIgnoreCase) ||

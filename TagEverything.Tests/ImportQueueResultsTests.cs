@@ -4,6 +4,38 @@ namespace TagEverything.Tests;
 
 public class ImportQueueResultsTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LookaheadOverlapsConfirmationInOrderAndDrainsCanceledWork(bool cancel)
+    {
+        await using var library = new TestLibrary(); await library.InitializeAsync();
+        var paths = new[] { "first", "second", "third" }.Select(n => Path.Combine(library.Root, "TagEverythingData", n + ".txt")).ToArray();
+        foreach (var path in paths) await File.WriteAllTextAsync(path, path);
+        var media = new LookaheadMedia(paths[1]);
+        var queue = new ImportQueueService(new(new(), media));
+        using var cancellation = new CancellationTokenSource();
+        var confirmed = new List<string>();
+        var result = await queue.RunAsync(paths, false, async (context, _) =>
+        {
+            confirmed.Add(context.FilePath);
+            if (context.FilePath != paths[0]) return;
+            await media.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.DoesNotContain(paths[2], media.Paths);
+            if (cancel) cancellation.Cancel();
+            else media.Resume.TrySetResult();
+        }, token: cancellation.Token);
+        Assert.Equal(cancel, result.IsCanceled);
+        Assert.Equal(cancel ? 1 : 3, result.Completed);
+        Assert.Equal(cancel ? 2 : 0, result.CanceledCount);
+        Assert.Equal(paths, result.Items.Select(i => i.Path));
+        Assert.Equal(cancel ? paths.Take(1) : paths, confirmed);
+        Assert.Equal(0, media.Active);
+        Assert.Equal(1, media.MaximumActive);
+        media.Resume.TrySetResult();
+        Assert.Equal(1, (await queue.RunAsync([paths[1]], false, (_, _) => Task.CompletedTask)).Completed);
+    }
+
     [Fact]
     public async Task CancellationReturnsFailuresSuccessesSkipsAndUnprocessedFiles()
     {
@@ -45,5 +77,26 @@ public class ImportQueueResultsTests
         Assert.False(third.IsCompleted);
         finish.SetResult();
         Assert.Equal(1, (await first).Completed); Assert.Equal(1, (await third).Completed);
+    }
+
+    private sealed class LookaheadMedia(string blockedPath) : MetadataExtractionService
+    {
+        public System.Collections.Concurrent.ConcurrentBag<string> Paths { get; } = [];
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Active;
+        public int MaximumActive;
+        public override async Task<MediaMetadata> ExtractMetadataWithProbeAsync(string path, bool isVideo, CancellationToken token = default)
+        {
+            var active = Interlocked.Increment(ref Active);
+            MaximumActive = Math.Max(MaximumActive, active);
+            Paths.Add(path);
+            try
+            {
+                if (path == blockedPath) { Entered.TrySetResult(); await Resume.Task.WaitAsync(token); }
+                return await base.ExtractMetadataWithProbeAsync(path, isVideo, token);
+            }
+            finally { Interlocked.Decrement(ref Active); }
+        }
     }
 }

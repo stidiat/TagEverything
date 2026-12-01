@@ -61,6 +61,8 @@ namespace TagEverything.UI.Views
             
             InitializeComponent();
             DataContext = this;
+            TagSuggestions.Attach(TagInputBox, IsTagUnavailable, AddTag);
+            TagsToAdd.CollectionChanged += (_, _) => TagSuggestions.Refresh();
         }
 
         private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -73,7 +75,7 @@ namespace TagEverything.UI.Views
                 foreach (var file in _selectedFiles.Skip(1))
                 {
                     var fileTagNames = file.Tags.Select(t => t.Name).ToList();
-                    commonTagNames = commonTagNames.Intersect(fileTagNames).ToList();
+                    commonTagNames = commonTagNames.Intersect(fileTagNames, StringComparer.OrdinalIgnoreCase).ToList();
                 }
 
                 foreach (var tagName in commonTagNames)
@@ -82,6 +84,7 @@ namespace TagEverything.UI.Views
                 }
 
                 OnPropertyChanged(nameof(HasCommonTags));
+                TagSuggestions.Refresh();
             }
         }
 
@@ -110,14 +113,18 @@ namespace TagEverything.UI.Views
             foreach (var part in parts)
             {
                 var tag = part.Trim();
-                if (!string.IsNullOrEmpty(tag) && !TagsToAdd.Contains(tag, StringComparer.OrdinalIgnoreCase) 
-                    && !CommonTags.Any(ct => string.Equals(ct.Name, tag, StringComparison.OrdinalIgnoreCase)))
-                {
-                    TagsToAdd.Add(tag);
-                }
+                AddTag(tag);
             }
 
             TagInputBox.Text = string.Empty;
+        }
+
+        private bool IsTagUnavailable(string name) => TagsToAdd.Contains(name, StringComparer.OrdinalIgnoreCase)
+            || CommonTags.Any(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
+
+        private void AddTag(string name)
+        {
+            if (!string.IsNullOrWhiteSpace(name) && !IsTagUnavailable(name)) TagsToAdd.Add(name);
         }
 
         private void RemoveNewTag_Click(object sender, RoutedEventArgs e)

@@ -1,0 +1,51 @@
+<UserControl x:Class="TagEverything.UI.Controls.TagSuggestions"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:converters="clr-namespace:TagEverything.UI.Converters"
+             xmlns:controls="clr-namespace:TagEverything.UI.Controls"
+             Width="0" Height="0" Focusable="False" Loaded="Control_Loaded" Unloaded="Control_Unloaded">
+    <UserControl.Resources>
+        <converters:TagColorConverter x:Key="TagColorConverter"/>
+    </UserControl.Resources>
+    <Popup x:Name="SuggestionsPopup" Placement="Bottom" StaysOpen="True" AllowsTransparency="True">
+        <Border Background="White" BorderBrush="LightGray" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,4,0,0">
+            <ListBox x:Name="SuggestionsList" MaxHeight="220" Style="{x:Null}" BorderThickness="0" Background="Transparent"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                     PreviewKeyDown="Suggestions_KeyDown" LostKeyboardFocus="Control_LostKeyboardFocus">
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate><controls:VirtualizingTagPanel/></ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="Row" Background="Transparent" CornerRadius="6">
+                                        <ContentPresenter/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#ECEEFA"/></Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Button Style="{StaticResource MaterialDesignFlatButton}" Click="Suggestion_Click" CommandParameter="{Binding}"
+                                HorizontalAlignment="Left" HorizontalContentAlignment="Left" MinWidth="0" MinHeight="0"
+                                Padding="4,2" Margin="0,0,4,4" Height="Auto">
+                            <Border Background="{Binding Converter={StaticResource TagColorConverter}}" CornerRadius="10" Padding="6,2">
+                                <TextBlock Text="{Binding}" Foreground="White"/>
+                            </Border>
+                        </Button>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
+    </Popup>
+</UserControl>

@@ -4,6 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+        xmlns:controls="clr-namespace:TagEverything.UI.Controls"
         mc:Ignorable="d"
         Title="可能存在重复文件" Height="680" Width="940"
         WindowStartupLocation="CenterOwner" Style="{StaticResource WorkspaceWindow}">
@@ -37,7 +38,11 @@
                     <StackPanel>
                         <TextBlock Text="库中已存文件" FontWeight="Bold" FontSize="16" Margin="0,0,0,16" HorizontalAlignment="Center"/>
 
-                        <Image Source="{Binding ExistingThumbnailImage}" Height="150" Margin="0,0,0,16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Border Height="150" Margin="0,0,0,16" Background="#EEF1F8" CornerRadius="10" ClipToBounds="True">
+                            <controls:FilePreview x:Name="ExistingPreview" Thumbnail="{Binding ExistingFile.Thumbnail}"
+                                                  RecordId="{Binding ExistingFile.Id}" Revision="{Binding ExistingFile.PreviewRevision}"
+                                                  FilePath="{Binding ExistingFilePath}"/>
+                        </Border>
 
                         <TextBlock Text="文件名:" FontWeight="Bold"/>
                         <TextBlock Text="{Binding ExistingFileName}" TextWrapping="Wrap" Margin="0,0,0,8"/>
@@ -67,7 +72,9 @@
                     <StackPanel>
                         <TextBlock Text="准备导入文件" FontWeight="Bold" FontSize="16" Margin="0,0,0,16" HorizontalAlignment="Center"/>
 
-                        <Image Source="{Binding NewThumbnailImage}" Height="150" Margin="0,0,0,16" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Border Height="150" Margin="0,0,0,16" Background="#EEF1F8" CornerRadius="10" ClipToBounds="True">
+                            <controls:FilePreview x:Name="IncomingPreview" Thumbnail="{Binding IncomingFile.Thumbnail}" FilePath="{Binding IncomingFile.FilePath}"/>
+                        </Border>
 
                         <TextBlock Text="文件名:" FontWeight="Bold"/>
                         <TextBlock Text="{Binding NewFileName}" TextWrapping="Wrap" Margin="0,0,0,8"/>

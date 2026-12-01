@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
         mc:Ignorable="d"
-        Title="设置" Height="620" Width="640" MinHeight="450" MinWidth="540"
+        Title="设置" Height="720" Width="640" MinHeight="450" MinWidth="540"
         WindowStartupLocation="CenterOwner"
         Style="{StaticResource WorkspaceWindow}">
 
@@ -19,8 +19,8 @@
 
         <TextBlock Grid.Row="0" Text="应用设置" Style="{StaticResource MaterialDesignHeadline5TextBlock}" Margin="0,0,0,16"/>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-        <StackPanel x:Name="SettingsBody">
+        <ScrollViewer x:Name="SettingsScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="SettingsBody" Margin="0,0,24,0">
             <TextBlock Text="库文件夹路径" FontWeight="Bold" Margin="0,0,0,8"/>
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -31,7 +31,7 @@
                          materialDesign:HintAssist.Hint="当前库路径"
                          VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <Button x:Name="ChangePathButton" Grid.Column="1" Content="更改路径" Click="ChangePath_Click"
-                        Style="{StaticResource QuietButton}"/>
+                        Style="{StaticResource QuietButton}" IsEnabled="{Binding IsVideoPreviewCountValid}"/>
             </Grid>
             <TextBlock Text="画面相似阈值（dHash，越小越严格）" FontWeight="SemiBold" Margin="0,24,0,8"/>
             <DockPanel>
@@ -39,12 +39,33 @@
                 <Slider Minimum="0" Maximum="64" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding SimilarityThreshold, Mode=TwoWay}"/>
             </DockPanel>
             <TextBlock Text="默认 10；视频需各采样帧均在阈值内。误报可在比较窗口中标记。" Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+            <TextBlock Text="视频预览图数量" FontWeight="SemiBold" Margin="0,24,0,8"/>
+            <TextBox x:Name="VideoPreviewCountInput" Text="{Binding VideoPreviewImageCountText, UpdateSourceTrigger=PropertyChanged}"
+                     HorizontalAlignment="Left" Width="112" AutomationProperties.Name="视频预览图数量"/>
+            <TextBlock Text="{Binding VideoPreviewCountError}" Foreground="{StaticResource DangerBrush}" FontSize="12" TextWrapping="Wrap"/>
+            <TextBlock Text="默认 1，只能填写正整数。预览图按视频时长均匀取样，文件列表显示第一张。修改后用于新生成的预览；已有视频可通过深度核对重新生成。"
+                       Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <TextBlock Text="文件库维护" FontWeight="SemiBold" Margin="0,24,0,12"/>
+            <Grid Margin="0,0,0,16">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="全面检查文件库，重新生成文件信息、缩略图和画面特征。文件较多时耗时较长。"
+                           Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,20,0"/>
+                <Button x:Name="DeepCheckButton" Grid.Column="1" Content="深度核对" Click="DeepCheck_Click"
+                        Style="{StaticResource QuietButton}" MinWidth="112" IsEnabled="{Binding IsVideoPreviewCountValid}"/>
+            </Grid>
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="只重新处理预览生成失败的文件。视频组件恢复或文件解除占用后，可用此操作补齐预览。"
+                           Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,20,0"/>
+                <Button x:Name="RepairPreviewsButton" Grid.Column="1" Content="修复预览" Click="RepairPreviews_Click"
+                        Style="{StaticResource QuietButton}" MinWidth="112" IsEnabled="{Binding IsVideoPreviewCountValid}"/>
+            </Grid>
             <TextBlock Text="备份与迁移" FontWeight="SemiBold" Margin="0,24,0,8"/>
             <TextBlock Text="备份包含数据库、标签、预览和相似误报记录；不包含源文件及回收区。请另外保留库文件夹中的实际文件。" Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap"/>
             <WrapPanel Margin="0,12,0,8">
-                <Button x:Name="BackupButton" Content="创建备份" Click="Backup_Click" Style="{StaticResource QuietButton}" Margin="0,0,8,8"/>
-                <Button x:Name="ExportTagsButton" Content="导出标签清单" Click="ExportTags_Click" Style="{StaticResource QuietButton}" Margin="0,0,8,8"/>
-                <Button x:Name="RestoreBackupButton" Content="恢复备份…" Click="RestoreBackup_Click" Style="{StaticResource QuietButton}" Margin="0,0,0,8"/>
+                <Button x:Name="BackupButton" Content="创建备份" Click="Backup_Click" Style="{StaticResource QuietButton}" Margin="0,0,8,8" IsEnabled="{Binding IsVideoPreviewCountValid}"/>
+                <Button x:Name="ExportTagsButton" Content="导出标签清单" Click="ExportTags_Click" Style="{StaticResource QuietButton}" Margin="0,0,8,8" IsEnabled="{Binding IsVideoPreviewCountValid}"/>
+                <Button x:Name="RestoreBackupButton" Content="恢复备份…" Click="RestoreBackup_Click" Style="{StaticResource QuietButton}" Margin="0,0,0,8" IsEnabled="{Binding IsVideoPreviewCountValid}"/>
             </WrapPanel>
         </StackPanel>
         </ScrollViewer>

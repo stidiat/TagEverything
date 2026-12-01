@@ -44,6 +44,9 @@ namespace TagEverything.UI.Views
                 // Populate UI
                 AddMetadataItem("文件大小", FormatSize(ImportContext.Size));
                 AddMetadataItem("SHA-256", ImportContext.FileHash);
+                var previewError = JObject.Parse(ImportContext.MetadataJson)["PreviewError"] as JObject;
+                if (previewError?["Message"]?.ToString() is { Length: > 0 } previewMessage)
+                    AddMetadataItem("预览提示", previewMessage);
 
                 if (ImportContext.IsVideo)
                 {

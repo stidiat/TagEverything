@@ -21,6 +21,7 @@ namespace TagEverything.UI
 
         public App()
         {
+            System.Diagnostics.Trace.Listeners.Add(new DiagnosticTraceListener());
             // Register a custom assembly resolver to look in the bin subdirectory
             AppDomain.CurrentDomain.AssemblyResolve += CurrentDomain_AssemblyResolve;
         }
@@ -120,7 +121,8 @@ namespace TagEverything.UI
             services.AddSingleton<TagService>();
             services.AddSingleton<TagSummaryService>();
             services.AddSingleton<FileExtensionSummaryService>();
-            services.AddSingleton<ImportAnalysisService>();
+            services.AddSingleton(sp => new ImportAnalysisService(sp.GetRequiredService<HashService>(),
+                sp.GetRequiredService<MetadataExtractionService>(), () => sp.GetRequiredService<SettingsService>().Current.VideoPreviewImageCount));
             services.AddSingleton<ImportQueueService>();
             services.AddSingleton<SimilarityFeedbackService>();
             services.AddSingleton<ThumbnailStoreService>();

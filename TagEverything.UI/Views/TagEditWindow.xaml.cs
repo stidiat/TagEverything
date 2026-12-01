@@ -28,6 +28,8 @@ namespace TagEverything.UI.Views
             _fileRecord = record;
             InitializeComponent();
             DataContext = this;
+            TagSuggestions.Attach(TagInputBox, IsTagUnavailable, AddTag);
+            TagsToAdd.CollectionChanged += (_, _) => TagSuggestions.Refresh();
         }
 
         public string FilePath => _fileRecord.OriginalName;
@@ -41,6 +43,7 @@ namespace TagEverything.UI.Views
                     ExistingTags.Add(new SelectableTag { Name = tag.Name });
                 }
                 OnPropertyChanged(nameof(HasExistingTags));
+                TagSuggestions.Refresh();
             }
         }
 
@@ -69,14 +72,18 @@ namespace TagEverything.UI.Views
             foreach (var part in parts)
             {
                 var tag = part.Trim();
-                if (!string.IsNullOrEmpty(tag) && !TagsToAdd.Contains(tag, StringComparer.OrdinalIgnoreCase)
-                    && !ExistingTags.Any(et => string.Equals(et.Name, tag, StringComparison.OrdinalIgnoreCase)))
-                {
-                    TagsToAdd.Add(tag);
-                }
+                AddTag(tag);
             }
 
             TagInputBox.Text = string.Empty;
+        }
+
+        private bool IsTagUnavailable(string name) => TagsToAdd.Contains(name, StringComparer.OrdinalIgnoreCase)
+            || ExistingTags.Any(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
+
+        private void AddTag(string name)
+        {
+            if (!string.IsNullOrWhiteSpace(name) && !IsTagUnavailable(name)) TagsToAdd.Add(name);
         }
 
         private void RemoveNewTag_Click(object sender, RoutedEventArgs e)

@@ -90,7 +90,7 @@ public sealed partial class LibraryOperationsService
             {
                 OriginalName = original, SavedName = Path.GetFileName(name), RelativePath = name,
                 Size = context.Size, Hash = context.FileHash, FileIdentity = identity, PHash = context.PHash,
-                IsVideo = context.IsVideo, MetadataJson = context.MetadataJson, Thumbnail = context.Thumbnail,
+                IsVideo = context.IsVideo, MetadataJson = context.MetadataJson, Thumbnail = context.Thumbnail, PreviewImagesData = context.PreviewImagesData,
                 FileCreationTime = context.CreationTime.ToUniversalTime(), FileModificationTime = context.LastWriteTime.ToUniversalTime()
             };
             await new TagService().ApplyAsync(db, [record], tags, [], token);

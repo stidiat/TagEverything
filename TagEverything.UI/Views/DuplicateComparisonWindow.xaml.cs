@@ -3,10 +3,10 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using TagEverything.Core.Models;
+using TagEverything.Core.Services;
 
 namespace TagEverything.UI.Views
 {
@@ -22,8 +22,9 @@ namespace TagEverything.UI.Views
         public bool ProceedWithImport { get; private set; } = false;
         public bool MarkAsDifferent { get; private set; }
 
-        public ImageSource? ExistingThumbnailImage { get; set; }
-        public ImageSource? NewThumbnailImage { get; set; }
+        public FileRecord ExistingFile { get; }
+        public FileImportContext IncomingFile { get; }
+        public string? ExistingFilePath { get; }
 
         public string ExistingFileName { get; set; } = string.Empty;
         public string NewFileName { get; set; } = string.Empty;
@@ -37,7 +38,14 @@ namespace TagEverything.UI.Views
         public DuplicateComparisonWindow(FileRecord existingFile, FileImportContext newFile, bool isExactMatch = true)
         {
             InitializeComponent();
-            DataContext = this;
+            ExistingFile = existingFile;
+            IncomingFile = newFile;
+            if (!existingFile.IsMissing)
+            {
+                try { ExistingFilePath = new FileManagementService(App.Settings.Current.LibraryPath).GetLibraryFilePath(existingFile.RelativePath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+                { DiagnosticLog.Default.Write("duplicate-preview-path", existingFile.RelativePath, ex); }
+            }
 
             if (isExactMatch)
             {
@@ -54,16 +62,8 @@ namespace TagEverything.UI.Views
             ExistingFileName = existingFile.OriginalName;
             NewFileName = Path.GetFileName(newFile.FilePath);
 
-            if (existingFile.Thumbnail != null && existingFile.Thumbnail.Length > 0)
-            {
-                ExistingThumbnailImage = LoadImage(existingFile.Thumbnail);
-            }
-            if (newFile.Thumbnail != null && newFile.Thumbnail.Length > 0)
-            {
-                NewThumbnailImage = LoadImage(newFile.Thumbnail);
-            }
-
             BuildComparisonData(existingFile, newFile);
+            DataContext = this;
         }
 
         private void BuildComparisonData(FileRecord existingFile, FileImportContext newFile)
@@ -148,23 +148,6 @@ namespace TagEverything.UI.Views
                 len = len / 1024;
             }
             return $"{len:0.##} {sizes[order]}";
-        }
-
-        private BitmapImage LoadImage(byte[] imageData)
-        {
-            var image = new BitmapImage();
-            using (var mem = new MemoryStream(imageData))
-            {
-                mem.Position = 0;
-                image.BeginInit();
-                image.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.UriSource = null;
-                image.StreamSource = mem;
-                image.EndInit();
-            }
-            image.Freeze();
-            return image;
         }
 
         private void Different_Click(object sender, RoutedEventArgs e)

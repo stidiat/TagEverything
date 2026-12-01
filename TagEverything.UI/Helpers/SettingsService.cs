@@ -8,6 +8,12 @@ namespace TagEverything.UI.Helpers
     {
         public string LibraryPath { get; set; } = string.Empty;
         public int SimilarityThreshold { get; set; } = 10;
+        private int _videoPreviewImageCount = 1;
+        public int VideoPreviewImageCount
+        {
+            get => _videoPreviewImageCount;
+            set => _videoPreviewImageCount = value > 0 ? value : 1;
+        }
         public bool IsListView { get; set; }
         public TagEverything.Core.Services.FileSortField SortField { get; set; } = TagEverything.Core.Services.FileSortField.AddedAt;
         public bool SortDescending { get; set; } = true;

@@ -41,7 +41,22 @@ namespace TagEverything.Core.Models
         public DateTime LocalCreationTime => DateTime.SpecifyKind(FileCreationTime, DateTimeKind.Utc).ToLocalTime();
         public DateTime FileModificationTime { get; set; }
         public string MetadataJson { get; set; } = string.Empty;
+        [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+        public string? PreviewWarning
+        {
+            get
+            {
+                try
+                {
+                    var metadata = Newtonsoft.Json.Linq.JObject.Parse(MetadataJson);
+                    var error = metadata["PreviewError"] as Newtonsoft.Json.Linq.JObject;
+                    return error?["Message"]?.ToString() is { Length: > 0 } message ? "预览提示：" + message : null;
+                }
+                catch (Newtonsoft.Json.JsonException) { return null; }
+            }
+        }
         public byte[]? Thumbnail { get; set; }
+        public byte[]? PreviewImagesData { get; set; }
         [System.ComponentModel.DataAnnotations.Schema.NotMapped]
         public string PreviewRevision => $"{Hash}|{PHash}|{FileModificationTime.Ticks}|{MetadataJson.GetHashCode()}";
 

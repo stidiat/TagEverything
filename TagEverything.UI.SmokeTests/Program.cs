@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -17,6 +18,8 @@ using TagEverything.UI.Controls;
 using TagEverything.UI.Helpers;
 using TagEverything.UI.ViewModels;
 using TagEverything.UI.Views;
+using Xabe.FFmpeg;
+using ImageMagick;
 
 internal static class Program
 {
@@ -49,20 +52,30 @@ internal static class Program
         errorWatcher.Start();
         try
         {
+            string? mediaVideo = null;
             if (args.Contains("--media"))
             {
                 var tools = Environment.GetEnvironmentVariable("TAGEVERYTHING_FFMPEG_DIR") ?? AppContext.BaseDirectory;
                 Require(MetadataExtractionService.HasExecutablePair(tools), "Media smoke requires ffmpeg.exe and ffprobe.exe");
-                var video = Path.Combine(root, "three-frames.mp4");
+                var video = Path.Combine(root, "TagEverythingData", "three-frames.mp4");
+                Directory.CreateDirectory(Path.GetDirectoryName(video)!);
+                mediaVideo = video;
                 var start = new ProcessStartInfo(Path.Combine(tools, "ffmpeg.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
-                foreach (var arg in new[] { "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=5", "-t", "2", "-c:v", "mpeg4", "-y", video }) start.ArgumentList.Add(arg);
+                foreach (var arg in new[] { "-f", "lavfi", "-i", "color=c=red:s=160x90:d=2:r=10",
+                    "-f", "lavfi", "-i", "color=c=green:s=160x90:d=2:r=10", "-f", "lavfi", "-i", "color=c=blue:s=160x90:d=2:r=10",
+                    "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]", "-map", "[v]", "-c:v", "mpeg4", "-q:v", "2", "-y", video }) start.ArgumentList.Add(arg);
                 using var conversion = Process.Start(start)!;
                 var log = conversion.StandardError.ReadToEnd(); conversion.WaitForExit();
                 Require(conversion.ExitCode == 0, "Video fixture generation: " + log);
-                var preview = Task.Run(() => new MetadataExtractionService(tools, Path.Combine(root, "ffmpeg-cache"))
-                    .ExtractPreviewAsync(video, ".mp4")).GetAwaiter().GetResult();
-                Require(preview.Thumbnail != null && preview.DHashes.Count == 3, "Three real video frames extracted");
-                Console.WriteLine("PASS FFmpeg media smoke: three-frame dHash and thumbnail.");
+                var media = new CountingVideoMetadata(tools, Path.Combine(root, "ffmpeg-cache"));
+                var analyzed = Task.Run(() => new ImportAnalysisService(new(), media).AnalyzeAsync(video)).GetAwaiter().GetResult();
+                Require(analyzed.Thumbnail != null && DuplicateDetectionService.ReadHashes(analyzed.MetadataJson, analyzed.PHash).Count == 3,
+                    "Three real video frames extracted");
+                Require(media.Probes == 1, "Video metadata and preview share one media probe");
+                var gallery = PreviewImagePack.Decode(analyzed.PreviewImagesData);
+                Require(gallery.Count == 1 && Math.Abs(gallery[0].TimeSeconds!.Value - 3) < .01 && DominantChannel(gallery[0].Data) == 1,
+                    "Default single video preview captures the middle green segment");
+                Console.WriteLine("PASS FFmpeg media smoke: shared media probe, three-frame dHash and thumbnail.");
             }
             var settings = new SettingsService(Path.Combine(root, "test-settings")); settings.Current.LibraryPath = root;
             using (var db = new LibraryDbContext(root))
@@ -96,7 +109,11 @@ internal static class Program
             services.AddSingleton(settings);
             services.AddDbContext<LibraryDbContext>((sp, o) => o.UseSqlite(LibraryDbContext.CreateConnectionString(
                 sp.GetRequiredService<SettingsService>().Current.LibraryPath)), ServiceLifetime.Transient);
-            services.AddSingleton<HashService>(); services.AddSingleton<MetadataExtractionService>(); services.AddSingleton<ImportAnalysisService>();
+            services.AddSingleton<HashService>();
+            services.AddSingleton(_ => mediaVideo == null ? new MetadataExtractionService() : new MetadataExtractionService(
+                Environment.GetEnvironmentVariable("TAGEVERYTHING_FFMPEG_DIR") ?? AppContext.BaseDirectory, Path.Combine(root, "TagEverythingData", "ffmpeg-cache")));
+            services.AddSingleton(sp => new ImportAnalysisService(sp.GetRequiredService<HashService>(),
+                sp.GetRequiredService<MetadataExtractionService>(), () => settings.Current.VideoPreviewImageCount));
             services.AddSingleton<ImportQueueService>(); services.AddSingleton<SimilarityFeedbackService>(); services.AddSingleton<DuplicateDetectionService>();
             services.AddSingleton<TagService>(); services.AddSingleton<LibraryOperationsService>(); services.AddSingleton<LibrarySwitchService>(); services.AddSingleton<LibraryMaintenanceService>();
             services.AddSingleton<TagSummaryService>();
@@ -108,12 +125,29 @@ internal static class Program
             provider = services.BuildServiceProvider();
             typeof(App).GetProperty(nameof(App.ServiceProvider))!.SetValue(null, provider);
             typeof(App).GetProperty(nameof(App.Settings))!.SetValue(null, settings);
+            if (mediaVideo != null) CheckVideoPreviewGeneration(provider, settings, root, mediaVideo);
             CheckPreviewRecovery(provider, root);
             var main = provider.GetRequiredService<MainWindow>();
             application.MainWindow = main;
             main.Width = 1100; main.Height = 700; main.Show();
             var vm = (MainViewModel)main.DataContext;
             PumpUntil(() => !vm.IsLoading && vm.TotalFiles == 205);
+            if (args.Contains("--selection-only"))
+            {
+                CheckTileCentering(main, vm);
+                CheckDragSelectionBounds(main, vm);
+                CheckDragSelectionScrolling(main, vm);
+                var selectionTiles = (ListBox)main.FindName("FilesListBox");
+                selectionTiles.ScrollIntoView(selectionTiles.Items[99]);
+                main.UpdateLayout();
+                PumpUntil(() => selectionTiles.ItemContainerGenerator.ContainerFromIndex(99) != null
+                    && selectionTiles.ItemContainerGenerator.ContainerFromIndex(0) == null);
+                main.Close();
+                Console.WriteLine("PASS selection-only smoke.");
+                return 0;
+            }
+            CheckTagVirtualization(main, vm, root);
+            CheckEditTagSuggestions(main, root);
             Require(vm.AvailableExtensions.SequenceEqual(new[] { "全部类型", "TXT" }),
                 "Extension choices include only types in the whole library");
             vm.ExtensionFilter = "PDF";
@@ -137,15 +171,12 @@ internal static class Program
             Require(vm.FilterError.Length > 0 && vm.TotalFiles == 205, "Invalid size preserves current query results");
             vm.ClearFiltersCommand.Execute(null); PumpUntil(() => !vm.IsLoading && !vm.HasFilters && vm.FilterError.Length == 0);
             ((Expander)main.FindName("AdvancedFilters")).IsExpanded = false;
-            using (LibraryWriteLock.AcquireAsync(root).GetAwaiter().GetResult())
-            {
-                var scan = vm.DeepRefreshCommand.ExecuteAsync(null);
-                Require(vm.IsReconciling, "Deep scan exposes progress and cancellation");
-                vm.CancelScanCommand.Execute(null);
-                PumpUntil(() => scan.IsCompleted);
-                scan.GetAwaiter().GetResult();
-                Require(!vm.IsReconciling && vm.ScanStatus.Contains("取消"), "Pending deep scan cancels cleanly");
-            }
+            CheckSettingsLibraryMaintenance(main, vm, root);
+            CheckQuickPreview(main, vm, root);
+            CheckDuplicatePreviews(main, vm, root);
+            CheckTileCentering(main, vm);
+            CheckDragSelectionBounds(main, vm);
+            CheckDragSelectionScrolling(main, vm);
             main.UpdateLayout();
             var list = (ListBox)main.FindName("FilesListBox");
             var card = Descendants<MaterialDesignThemes.Wpf.Card>(list).First(tile => tile.ContextMenu != null);
@@ -482,7 +513,7 @@ internal static class Program
                     "A new view model restores the saved view and sort");
             provider.GetRequiredService<LibraryMonitorService>().StopAsync().GetAwaiter().GetResult();
             provider.GetRequiredService<LibraryMaintenanceService>().StopAsync().GetAwaiter().GetResult();
-            Console.WriteLine($"PASS WPF smoke: menus, scan cancellation, virtualization ({realized}/100), selection/scroll retention, global sorting, advanced filters/validation, tag rename/merge, preview process fallback, bulk import/cancel/retry/shared tags, recycle restore, backup preview, settings persistence, library switch, shutdown.");
+            Console.WriteLine($"PASS WPF smoke: menus, settings library maintenance/cancellation, virtualization ({realized}/100), selection/scroll retention, global sorting, advanced filters/validation, tag rename/merge, preview process fallback, bulk import/cancel/retry/shared tags, recycle restore, backup preview, settings persistence, library switch, shutdown.");
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
@@ -496,6 +527,561 @@ internal static class Program
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             if (Path.GetFullPath(root).StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase)) Directory.Delete(root, true);
         }
+    }
+
+    private static int DominantChannel(ReadOnlyMemory<byte> data)
+    {
+        using var image = new MagickImage(data.ToArray());
+        using var pixels = image.GetPixels();
+        var rgb = pixels.ToByteArray(PixelMapping.RGB)!;
+        return Enumerable.Range(0, 3).MaxBy(i => rgb[i]);
+    }
+
+    private static void CheckVideoPreviewGeneration(ServiceProvider provider, SettingsService settings, string root, string source)
+    {
+        var original = settings.Current.VideoPreviewImageCount;
+        try
+        {
+            Task.Run(async () =>
+            {
+                var library = Path.Combine(root, "TagEverythingData", "video-gallery-library");
+                await new LibrarySwitchService(new()).InitializeAsync(library);
+                var analysis = provider.GetRequiredService<ImportAnalysisService>();
+                settings.Current.VideoPreviewImageCount = 1;
+                var context = await analysis.AnalyzeAsync(source);
+                var operations = new LibraryOperationsService();
+                var imported = await operations.ImportAsync(library, context, ["video"]);
+                Require(PreviewImagePack.Decode(imported.PreviewImagesData).Count == 1, "Import uses the configured single preview");
+                var visual = DuplicateDetectionService.ReadHashes(context.MetadataJson, context.PHash).ToArray();
+                using var monitor = new LibraryMonitorService(library, analysis);
+                try
+                {
+                    settings.Current.VideoPreviewImageCount = 2;
+                    await monitor.ReconcileAsync(true, null);
+                    await using (var db = new LibraryDbContext(library))
+                    {
+                        var file = await db.Files.Include(f => f.Tags).SingleAsync();
+                        var frames = PreviewImagePack.Decode(file.PreviewImagesData);
+                        Require(frames.Count == 2 && Math.Abs(frames[0].TimeSeconds!.Value - 2) < .01 && Math.Abs(frames[1].TimeSeconds!.Value - 4) < .01,
+                            "Deep check uses one-third and two-thirds for two previews");
+                        Require(DominantChannel(frames[0].Data) == 1 && DominantChannel(frames[1].Data) == 2 && DominantChannel(file.Thumbnail!) == 1,
+                            "Actual captured frame colors and catalog cover match the requested video positions");
+                        Require(DuplicateDetectionService.ReadHashes(file.MetadataJson, file.PHash).SequenceEqual(visual), "Preview count does not change similarity features");
+                        var metadata = Newtonsoft.Json.Linq.JObject.Parse(file.MetadataJson);
+                        metadata["PreviewStatus"] = "Failed";
+                        metadata["PreviewError"] = Newtonsoft.Json.Linq.JObject.FromObject(new MediaPreviewError("DecodeFailed", "retry video", true));
+                        file.MetadataJson = metadata.ToString(); file.PreviewImagesData = null; file.Thumbnail = null;
+                        await db.SaveChangesAsync();
+                    }
+                    settings.Current.VideoPreviewImageCount = 3;
+                    await monitor.RetryFailedPreviewsAsync();
+                    await using (var db = new LibraryDbContext(library))
+                    {
+                        var file = await db.Files.Include(f => f.Tags).SingleAsync();
+                        var frames = PreviewImagePack.Decode(file.PreviewImagesData);
+                        Require(frames.Count == 3 && frames.Select(f => f.TimeSeconds!.Value).SequenceEqual(new[] { 1.5, 3, 4.5 })
+                            && frames.Select(f => DominantChannel(f.Data)).SequenceEqual(new[] { 0, 1, 2 }),
+                            "Preview repair uses the current setting and captures all three actual video segments");
+                        Require(DominantChannel(file.Thumbnail!) == 0 && file.Tags.Single().Name == "video", "The catalog cover is the first repaired preview and tags survive");
+                        Require(DuplicateDetectionService.ReadHashes(file.MetadataJson, file.PHash).SequenceEqual(visual), "Repair retains stable similarity samples");
+                    }
+                }
+                finally { await monitor.StopAsync(); }
+                Console.WriteLine("PASS video gallery: setting-driven import/deep check/repair, exact sample times, first-image cover, stable similarity.");
+            }).GetAwaiter().GetResult();
+        }
+        finally { settings.Current.VideoPreviewImageCount = original; }
+    }
+
+    private static byte[] PreviewFixture(byte red, byte green, byte blue)
+    {
+        var pixels = new byte[320 * 180 * 4];
+        for (var i = 0; i < pixels.Length; i += 4) { pixels[i] = blue; pixels[i + 1] = green; pixels[i + 2] = red; pixels[i + 3] = 255; }
+        var bitmap = BitmapSource.Create(320, 180, 96, 96, PixelFormats.Bgra32, null, pixels, 320 * 4);
+        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var output = new MemoryStream(); encoder.Save(output); return output.ToArray();
+    }
+
+    private static void CheckQuickPreview(MainWindow main, MainViewModel vm, string root)
+    {
+        var target = vm.Files[0];
+        var first = PreviewFixture(220, 70, 70);
+        var gallery = PreviewImagePack.Encode([new(first, 1), new(PreviewFixture(60, 180, 90), 2), new(PreviewFixture(70, 100, 220), 3)]);
+        byte[]? previousThumbnail; byte[]? previousGallery; string previousMetadata; bool wasMissing;
+        using (var db = new LibraryDbContext(root))
+        {
+            var stored = db.Files.Single(f => f.Id == target.Id);
+            previousThumbnail = stored.Thumbnail; previousGallery = stored.PreviewImagesData; previousMetadata = stored.MetadataJson; wasMissing = stored.IsMissing;
+            stored.Thumbnail = first; stored.PreviewImagesData = gallery; stored.MetadataJson = "{\"PreviewImageCount\":3}";
+            db.SaveChanges();
+        }
+        var list = (ListBox)main.FindName("FilesListBox"); var grid = (DataGrid)main.FindName("FilesDataGrid");
+        try
+        {
+            Reload(vm); list.SelectedItem = target; main.UpdateLayout();
+            Require(vm.SelectedFilesCount == 1, "Quick preview begins with one selected card");
+            var checkedNavigation = false;
+            void RunAndCheck(Action open, int expectedCount = 3)
+            {
+                Exception? failure = null;
+                var inspection = main.Dispatcher.InvokeAsync(() =>
+                {
+                    var window = Application.Current.Windows.OfType<QuickPreviewWindow>().Single();
+                    try
+                    {
+                        PumpUntil(() => window.PreviewCount == expectedCount && ((System.Windows.Controls.Image)window.FindName("PreviewImageView")).Source != null);
+                        Require(window.Title.StartsWith("预览 · ", StringComparison.Ordinal), "The preview window uses the shortened name");
+                        Require(window.CurrentPreviewNumber == 1 && !((Button)window.FindName("PreviousImageButton")).IsEnabled,
+                            "Quick preview opens on the first saved image");
+                        if (expectedCount > 1)
+                        {
+                            if (!checkedNavigation)
+                            {
+                                CheckPreviewNavigation(window);
+                                CheckPreviewZoomAndPan(window);
+                                checkedNavigation = true;
+                            }
+                            ((Button)window.FindName("NextImageButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            Require(window.CurrentPreviewNumber == 2, "Next button changes the preview image");
+                            RaiseKey(window, Key.Right);
+                            Require(window.CurrentPreviewNumber == 3 && !((Button)window.FindName("NextImageButton")).IsEnabled, "Right arrow reaches the last image without wrapping");
+                            RaiseKey(window, Key.Left); Require(window.CurrentPreviewNumber == 2, "Left arrow goes to the previous image");
+                            Capture(window, "quick-preview");
+                        }
+                        RaiseKey(window, Key.Escape);
+                        Require(!window.IsVisible, "Escape closes quick preview");
+                    }
+                    catch (Exception ex) { failure = ex; }
+                    finally { window.Close(); }
+                });
+                open(); inspection.GetAwaiter().GetResult();
+                if (failure != null) throw failure;
+            }
+            list.Focus();
+            RunAndCheck(() => RaiseKey(list, Key.Space));
+            list.SelectedItems.Add(vm.Files[1]);
+            RaiseKey(list, Key.Space);
+            Require(!Application.Current.Windows.OfType<QuickPreviewWindow>().Any(), "Multiple selection does not open a single-file preview");
+            list.UnselectAll(); list.SelectedItem = target;
+            var card = Descendants<MaterialDesignThemes.Wpf.Card>(list).First(c => c.DataContext == target);
+            var menu = card.ContextMenu; menu.PlacementTarget = card; menu.IsOpen = true;
+            PumpUntil(() => menu.IsVisible);
+            var preview = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "预览"));
+            Require(ReferenceEquals(preview.CommandParameter, target), "Card quick preview targets the clicked file");
+            RunAndCheck(() => preview.Command.Execute(preview.CommandParameter)); menu.IsOpen = false;
+            vm.IsListView = true; main.UpdateLayout(); grid.SelectedItem = target; grid.Focus();
+            RunAndCheck(() => RaiseKey(grid, Key.Space));
+            var search = (TextBox)main.FindName("SearchBox"); search.Focus(); RaiseKey(search, Key.Space);
+            Require(!Application.Current.Windows.OfType<QuickPreviewWindow>().Any(), "Space in the search box does not open quick preview");
+            using (var db = new LibraryDbContext(root))
+                db.Files.Where(f => f.Id == target.Id).ExecuteUpdate(s => s.SetProperty(f => f.PreviewImagesData, (byte[]?)null));
+            RunAndCheck(() => vm.PreviewFileCommand.Execute(target), 1);
+            using (var db = new LibraryDbContext(root))
+                db.Files.Where(f => f.Id == target.Id).ExecuteUpdate(s => s.SetProperty(f => f.Thumbnail, (byte[]?)null).SetProperty(f => f.IsMissing, true));
+            var empty = new QuickPreviewWindow(target, root) { Owner = main }; empty.Show();
+            PumpUntil(() => ((TextBlock)empty.FindName("PositionText")).Text == "0 张预览图");
+            Require(empty.PreviewCount == 0 && !((Button)empty.FindName("NextImageButton")).IsEnabled, "Missing files without previews have a clear empty state");
+            empty.Close();
+        }
+        finally
+        {
+            foreach (var window in Application.Current.Windows.OfType<QuickPreviewWindow>().ToArray()) window.Close();
+            using (var db = new LibraryDbContext(root))
+                db.Files.Where(f => f.Id == target.Id).ExecuteUpdate(s => s.SetProperty(f => f.Thumbnail, previousThumbnail)
+                    .SetProperty(f => f.PreviewImagesData, previousGallery).SetProperty(f => f.MetadataJson, previousMetadata).SetProperty(f => f.IsMissing, wasMissing));
+            grid.UnselectAll(); list.UnselectAll(); vm.IsListView = false; Reload(vm);
+        }
+    }
+
+    private static void RaiseKey(UIElement target, Key key) => target.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+        PresentationSource.FromVisual(target)!, Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+
+    private static void CheckPreviewNavigation(QuickPreviewWindow window)
+    {
+        var area = (Grid)window.FindName("PreviewArea");
+        var left = (Border)window.FindName("PreviousNavigationZone");
+        var right = (Border)window.FindName("NextNavigationZone");
+        var previous = (Button)window.FindName("PreviousImageButton");
+        var next = (Button)window.FindName("NextImageButton");
+        window.UpdateLayout();
+        var previousCenter = previous.TranslatePoint(new Point(previous.ActualWidth / 2, previous.ActualHeight / 2), area);
+        var nextCenter = next.TranslatePoint(new Point(next.ActualWidth / 2, next.ActualHeight / 2), area);
+        Require(Math.Abs(left.ActualWidth - area.ActualWidth / 10) < 1 && Math.Abs(right.ActualWidth - area.ActualWidth / 10) < 1
+            && previousCenter.X < area.ActualWidth / 10 && nextCenter.X > area.ActualWidth * .9
+            && Math.Abs(previousCenter.Y - area.ActualHeight / 2) < 1 && Math.Abs(nextCenter.Y - area.ActualHeight / 2) < 1,
+            "Arrow buttons sit at the vertical center of the preview's outer tenths");
+        var originalWidth = window.Width;
+        window.Width = window.MinWidth; window.UpdateLayout();
+        var previousBounds = previous.TransformToAncestor(left).TransformBounds(new Rect(0, 0, previous.ActualWidth, previous.ActualHeight));
+        var nextBounds = next.TransformToAncestor(right).TransformBounds(new Rect(0, 0, next.ActualWidth, next.ActualHeight));
+        Require(previousBounds.Left >= 0 && previousBounds.Right <= left.ActualWidth + .01
+            && nextBounds.Left >= 0 && nextBounds.Right <= right.ActualWidth + .01,
+            "Arrow buttons remain inside the ten-percent trigger zones at the minimum window width");
+        window.Width = originalWidth; window.UpdateLayout();
+        Require(previous.Content is MaterialDesignThemes.Wpf.PackIcon && next.Content is MaterialDesignThemes.Wpf.PackIcon
+            && ((SolidColorBrush)previous.Foreground).Color == Color.FromRgb(0x6B, 0x74, 0x85),
+            "Navigation uses icons and the unavailable previous arrow is gray");
+        void Boundary(UIElement zone, RoutedEvent mouseEvent) => zone.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = mouseEvent });
+        void WaitFor(double milliseconds)
+        {
+            var clock = Stopwatch.StartNew(); PumpUntil(() => clock.Elapsed.TotalMilliseconds >= milliseconds);
+        }
+        Boundary(left, Mouse.MouseLeaveEvent); Boundary(right, Mouse.MouseLeaveEvent);
+        var timeout = Stopwatch.StartNew();
+        PumpUntil(() => previous.Visibility == Visibility.Hidden && next.Visibility == Visibility.Hidden);
+        Require(timeout.Elapsed.TotalMilliseconds >= 1900 && timeout.Elapsed.TotalMilliseconds < 2900,
+            "The shared arrow timeout lasts two seconds");
+        Boundary(left, Mouse.MouseEnterEvent);
+        Require(previous.IsVisible && next.IsVisible, "Entering the left tenth reveals both arrows together");
+        WaitFor(2200);
+        Require(previous.IsVisible && next.IsVisible && !previous.IsEnabled, "Both arrows stay visible while hovering the left zone, including the disabled arrow");
+        Boundary(left, Mouse.MouseLeaveEvent); Boundary(right, Mouse.MouseEnterEvent);
+        RaiseKey(window, Key.Right);
+        WaitFor(2200);
+        Require(previous.IsVisible && next.IsVisible, "Hovering the right zone also keeps both arrows visible past the timeout");
+        RaiseKey(window, Key.End);
+        Require(previous.IsVisible && next.IsVisible && !next.IsEnabled && ((SolidColorBrush)next.Foreground).Color == Color.FromRgb(0x6B, 0x74, 0x85),
+            "The final image's next arrow turns gray while remaining visible in its zone");
+        Boundary(right, Mouse.MouseLeaveEvent);
+        WaitFor(1500);
+        RaiseKey(window, Key.Left);
+        Require(window.CurrentPreviewNumber == 2, "The countdown reset check switches to the preceding image");
+        WaitFor(800);
+        Require(previous.IsVisible && next.IsVisible, "Switching images restarts both grace periods instead of keeping the old deadlines");
+        PumpUntil(() => previous.Visibility == Visibility.Hidden && next.Visibility == Visibility.Hidden);
+        Boundary(right, Mouse.MouseEnterEvent);
+        Require(previous.IsVisible && next.IsVisible, "Returning to either zone reveals both hidden arrows immediately");
+        Boundary(right, Mouse.MouseLeaveEvent);
+        RaiseKey(window, Key.Home);
+        Capture(window, "quick-preview-navigation");
+    }
+
+    private static void CheckPreviewZoomAndPan(QuickPreviewWindow window)
+    {
+        var area = (Grid)window.FindName("PreviewArea");
+        var viewport = (Canvas)window.FindName("ImageViewport");
+        var image = (Image)window.FindName("PreviewImageView");
+        var zoom = (ScaleTransform)window.FindName("PreviewZoom");
+        var pan = (TranslateTransform)window.FindName("PreviewPan");
+        var reset = (Button)window.FindName("ResetZoomButton");
+        void Wheel(int delta)
+        {
+            var e = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta) { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+            area.RaiseEvent(e); Require(e.Handled, "The preview consumes wheel input for zooming");
+        }
+        void RaiseMouseButton(RoutedEvent mouseEvent) => area.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = mouseEvent });
+        var move = typeof(QuickPreviewWindow).GetMethod("UpdatePan", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        void CheckCoveredViewport()
+        {
+            var bounds = image.TransformToAncestor(viewport).TransformBounds(new Rect(0, 0, image.Width, image.Height));
+            Require(bounds.Left <= .01 && bounds.Top <= .01 && bounds.Right >= viewport.ActualWidth - .01 && bounds.Bottom >= viewport.ActualHeight - .01,
+                "Panning cannot move the enlarged image past its edges and expose an empty viewport");
+        }
+        Require(Math.Abs(zoom.ScaleX - 1) < .001 && Equals(reset.Content, "100%"), "Every preview starts at fit-to-window 100 percent");
+        Wheel(120); Require(Math.Abs(zoom.ScaleX - 1.1) < .001 && Math.Abs(zoom.ScaleY - 1.1) < .001, "Wheel up enlarges the preview");
+        Wheel(120000); Require(zoom.ScaleX == 5 && Equals(reset.Content, "500%"), "Zoom clamps at 500 percent");
+        Wheel(-120000); Require(zoom.ScaleX == .5 && Equals(reset.Content, "50%") && Math.Abs(pan.X) < .001 && Math.Abs(pan.Y) < .001,
+            "Zoom clamps at 50 percent and smaller images stay centered");
+        reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(zoom.ScaleX == 1 && Math.Abs(pan.X) < .001 && Math.Abs(pan.Y) < .001, "Clicking the percentage restores fit and center");
+        Wheel(1200);
+        Require(ReferenceEquals(area.Cursor, Cursors.SizeAll), "An enlarged, draggable image uses the Windows move cursor");
+        var start = Mouse.GetPosition(area); var before = new Vector(pan.X, pan.Y);
+        var delta = new Vector(before.X > 0 ? -75 : 75, before.Y > 0 ? -45 : 45);
+        RaiseMouseButton(UIElement.PreviewMouseLeftButtonDownEvent);
+        Require(area.IsMouseCaptured, "Dragging captures the mouse so it can continue outside the viewport");
+        Require(ReferenceEquals(area.Cursor, Cursors.SizeAll), "Dragging uses the Windows move cursor");
+        move.Invoke(window, [start + delta]);
+        Require(Math.Abs(pan.X - before.X - delta.X) < .01 && Math.Abs(pan.Y - before.Y - delta.Y) < .01
+            && window.CurrentPreviewNumber == 1, "Dragging moves the current image without switching previews");
+        move.Invoke(window, [start + new Vector(100000, -100000)]); CheckCoveredViewport();
+        RaiseMouseButton(UIElement.PreviewMouseLeftButtonUpEvent);
+        Require(!area.IsMouseCaptured, "Releasing the mouse ends dragging");
+        Require(ReferenceEquals(area.Cursor, Cursors.SizeAll), "Releasing the drag retains the Windows move cursor");
+        before = new(pan.X, pan.Y); move.Invoke(window, [start]);
+        Require(pan.X == before.X && pan.Y == before.Y, "Mouse movement after release no longer pans the image");
+        RaiseMouseButton(UIElement.PreviewMouseLeftButtonDownEvent); Mouse.Capture(null);
+        Require(!area.IsMouseCaptured, "Losing mouse capture safely ends dragging");
+        Require(ReferenceEquals(area.Cursor, Cursors.SizeAll), "Losing capture retains the Windows move cursor");
+        before = new(pan.X, pan.Y); move.Invoke(window, [start]);
+        Require(pan.X == before.X && pan.Y == before.Y, "A lost capture does not leave the image in a stuck drag state");
+        var width = window.Width; var height = window.Height;
+        window.Width += 80; window.Height += 30; window.UpdateLayout();
+        Require(zoom.ScaleX == 2, "Resizing the preview retains its zoom level"); CheckCoveredViewport();
+        window.Width = width; window.Height = height; window.UpdateLayout();
+        Capture(window, "quick-preview-zoomed");
+        RaiseKey(window, Key.Right);
+        Require(window.CurrentPreviewNumber == 2 && zoom.ScaleX == 1 && Math.Abs(pan.X) < .001 && Math.Abs(pan.Y) < .001,
+            "Switching images resets zoom and pan to fit and center");
+        Require(ReferenceEquals(area.Cursor, Cursors.Arrow), "A fit-to-window image returns to the standard cursor");
+        RaiseKey(window, Key.Left);
+    }
+
+    private static void CheckDuplicatePreviews(MainWindow main, MainViewModel vm, string root)
+    {
+        var id = vm.Files[0].Id;
+        var store = App.ServiceProvider.GetRequiredService<ThumbnailStoreService>();
+        byte[]? original;
+        FileRecord existing;
+        using (var db = new LibraryDbContext(root))
+        {
+            existing = db.Files.AsNoTracking().Single(f => f.Id == id);
+            original = existing.Thumbnail;
+            db.Files.Where(f => f.Id == id).ExecuteUpdate(s => s.SetProperty(f => f.Thumbnail, PreviewFixture(80, 120, 210)));
+        }
+        var source = Path.Combine(root, "TagEverythingData", "comparison-incoming.txt"); File.WriteAllText(source, "comparison");
+        var incoming = new FileImportContext { FilePath = source, FileHash = existing.Hash, Size = existing.Size,
+            Thumbnail = PreviewFixture(70, 170, 120), CreationTime = existing.FileCreationTime, LastWriteTime = existing.FileModificationTime };
+        DuplicateComparisonWindow? window = null;
+        try
+        {
+            existing.Thumbnail = null; store.ClearCache();
+            window = new DuplicateComparisonWindow(existing, incoming) { Owner = main }; window.Show();
+            var left = (FilePreview)window.FindName("ExistingPreview"); var right = (FilePreview)window.FindName("IncomingPreview");
+            PumpUntil(() => Descendants<Image>(left).Single().Source != null && Descendants<Image>(right).Single().Source != null);
+            Require(left.RecordId == id && right.RecordId == 0 && left.FilePath == Path.Combine(root, existing.RelativePath) && right.FilePath == source,
+                "Duplicate comparison binds the existing record and actual incoming path");
+            Require(Descendants<TextBlock>(window).Any(t => t.Text == existing.OriginalName), "Duplicate comparison binds metadata after initialization");
+            Capture(window, "duplicate-thumbnails"); window.Close();
+            using (var db = new LibraryDbContext(root)) db.Files.Where(f => f.Id == id).ExecuteUpdate(s => s.SetProperty(f => f.Thumbnail, (byte[]?)null));
+            store.ClearCache(); existing.Thumbnail = [1, 2, 3]; incoming.Thumbnail = null;
+            window = new DuplicateComparisonWindow(existing, incoming) { Owner = main }; window.Show();
+            left = (FilePreview)window.FindName("ExistingPreview"); right = (FilePreview)window.FindName("IncomingPreview");
+            PumpUntil(() => left.IsLoaded && right.IsLoaded);
+            var wait = Stopwatch.StartNew(); PumpUntil(() => wait.ElapsedMilliseconds > 400);
+            Require((Descendants<Image>(left).Single().Source != null || Descendants<MaterialDesignThemes.Wpf.PackIcon>(left).Any(i => i.IsVisible))
+                && (Descendants<Image>(right).Single().Source != null || Descendants<MaterialDesignThemes.Wpf.PackIcon>(right).Any(i => i.IsVisible)),
+                "Missing or corrupt duplicate thumbnails always fall back to a system preview or visible file icon");
+            Capture(window, "duplicate-file-icons");
+        }
+        finally
+        {
+            window?.Close();
+            using var db = new LibraryDbContext(root);
+            db.Files.Where(f => f.Id == id).ExecuteUpdate(s => s.SetProperty(f => f.Thumbnail, original));
+            store.ClearCache();
+        }
+    }
+
+    private static void CheckTileCentering(MainWindow main, MainViewModel vm)
+    {
+        var tiles = (ListBox)main.FindName("FilesListBox");
+        var oldWidth = main.Width; var oldView = vm.IsListView;
+        try
+        {
+            vm.IsListView = false; main.UpdateLayout();
+            var viewer = Descendants<ScrollViewer>(tiles).First();
+            foreach (var width in new[] { 1100d, 1280d, 1500d })
+            {
+                main.Width = width; main.UpdateLayout();
+                viewer.ScrollToVerticalOffset(0); viewer.UpdateLayout();
+                var panel = Descendants<VirtualizingTilePanel>(tiles).Single();
+                var firstRow = Descendants<ListBoxItem>(panel)
+                    .Where(item => tiles.ItemContainerGenerator.IndexFromContainer(item) >= 0)
+                    .Select(item => (Item: item, Index: tiles.ItemContainerGenerator.IndexFromContainer(item)))
+                    .Where(pair => Math.Abs(panel.GetItemBounds(pair.Index).Top - panel.GetItemBounds(0).Top) < .5)
+                    .Select(pair => (Pair: pair, Rect: pair.Item.TransformToVisual(panel).TransformBounds(new Rect(pair.Item.RenderSize))))
+                    .OrderBy(pair => pair.Rect.Left).ToArray();
+                Require(firstRow.Length > 0, "A centered grid realizes its first row");
+                var leftGap = firstRow[0].Rect.Left;
+                var rightGap = panel.ViewportWidth - firstRow[^1].Rect.Right;
+                Capture(main, $"cards-centered-{width:0}");
+                Require(Math.Abs(leftGap - rightGap) <= 1 / VisualTreeHelper.GetDpi(panel).DpiScaleX + .01,
+                    $"Card grid is centered within one physical pixel at width {width}: left={leftGap}, right={rightGap}");
+                foreach (var pair in firstRow)
+                {
+                    var slot = panel.GetItemBounds(pair.Pair.Index);
+                    Require(Math.Abs(pair.Rect.Left - slot.Left - pair.Pair.Item.Margin.Left) < .5,
+                        "Selection item bounds share the centered card layout coordinates");
+                }
+            }
+        }
+        finally { main.Width = oldWidth; vm.IsListView = oldView; main.UpdateLayout(); }
+    }
+
+    private static void CheckDragSelectionBounds(MainWindow main, MainViewModel vm)
+    {
+        var canvas = (Canvas)main.FindName("SelectionCanvas");
+        var box = (System.Windows.Shapes.Rectangle)main.FindName("SelectionBox");
+        var grid = (Grid)main.FindName("MainGrid");
+        var tiles = (ListBox)main.FindName("FilesListBox"); var rows = (DataGrid)main.FindName("FilesDataGrid");
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var begin = typeof(MainWindow).GetMethod("BeginDragSelection", flags)!;
+        var update = typeof(MainWindow).GetMethod("UpdateDragSelection", flags)!;
+        var getBounds = typeof(MainWindow).GetMethod("GetSelectionBounds", flags)!;
+        var end = typeof(MainWindow).GetMethod("EndDrag", flags)!;
+        try
+        {
+            main.Activate();
+            foreach (var listView in new[] { false, true })
+            {
+                vm.IsListView = listView; main.UpdateLayout();
+                var bounds = (Rect)getBounds.Invoke(main, null)!;
+                Require(bounds.Width > 0 && bounds.Height > 0 && bounds.Left >= 0 && bounds.Top >= 0,
+                    "Marquee bounds stay inside the file-list canvas");
+                if (listView)
+                {
+                    var header = Descendants<System.Windows.Controls.Primitives.DataGridColumnHeader>(rows).First(h => h.IsVisible && h.ActualHeight > 0);
+                    Require(bounds.Top >= header.TranslatePoint(new Point(0, header.ActualHeight), canvas).Y - .5,
+                        "The list-view marquee excludes column headers");
+                }
+                Require(!(bool)begin.Invoke(main, [new Point(bounds.Left - 10, bounds.Top - 10)])!, "Dragging cannot start outside the list viewport");
+                foreach (var target in new[] { new Point(-10000, -10000), new Point(10000, -10000), new Point(-10000, 10000), new Point(10000, 10000) })
+                {
+                    Require((bool)begin.Invoke(main, [new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2)])!, "A valid marquee captures the mouse");
+                    update.Invoke(main, [target]); main.UpdateLayout();
+                    var rect = new Rect(Canvas.GetLeft(box), Canvas.GetTop(box), box.Width, box.Height);
+                    Require(box.IsVisible && bounds.Contains(rect) && canvas.Clip != null && grid.IsMouseCaptured,
+                        "Dragging past any edge clamps both the visible marquee and its selection coordinates");
+                    end.Invoke(main, null);
+                    Require(!grid.IsMouseCaptured && !box.IsVisible, "Ending marquee selection clears its overlay and capture");
+                }
+                begin.Invoke(main, [new Point(bounds.Left + .5, bounds.Top + .5)]);
+                update.Invoke(main, [new Point(10000, 10000)]); main.UpdateLayout();
+                Require(vm.SelectedFilesCount > 1, "A bounded marquee still selects multiple visible files");
+                Capture(main, listView ? "selection-list-clipped" : "selection-cards-clipped");
+                Mouse.Capture(null);
+                Require(!box.IsVisible && !grid.IsMouseCaptured, "Lost capture dismisses the selection rectangle");
+                begin.Invoke(main, [new Point(bounds.Left + .5, bounds.Top + .5)]); update.Invoke(main, [new Point(10000, 10000)]);
+                RaiseKey(listView ? rows : tiles, Key.Escape);
+                Require(!box.IsVisible && !grid.IsMouseCaptured, "Escape cancels marquee selection");
+            }
+        }
+        finally
+        {
+            end.Invoke(main, null); tiles.UnselectAll(); rows.UnselectAll();
+            foreach (var file in vm.Files) file.IsSelected = false;
+            vm.SelectedFilesCount = 0; vm.SelectedFile = null; vm.IsListView = false; main.UpdateLayout();
+        }
+    }
+
+    private static void CheckDragSelectionScrolling(MainWindow main, MainViewModel vm)
+    {
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var begin = typeof(MainWindow).GetMethod("BeginDragSelection", flags)!;
+        var update = typeof(MainWindow).GetMethod("UpdateDragSelection", flags)!;
+        var scroll = typeof(MainWindow).GetMethod("ScrollDragSelection", flags)!;
+        var getBounds = typeof(MainWindow).GetMethod("GetSelectionBounds", flags)!;
+        var end = typeof(MainWindow).GetMethod("EndDrag", flags)!;
+        var timer = (DispatcherTimer)typeof(MainWindow).GetField("_selectionScrollTimer", flags)!.GetValue(main)!;
+        var canvas = (Canvas)main.FindName("SelectionCanvas");
+        var box = (System.Windows.Shapes.Rectangle)main.FindName("SelectionBox");
+        var tiles = (ListBox)main.FindName("FilesListBox");
+        var rows = (DataGrid)main.FindName("FilesDataGrid");
+        try
+        {
+            main.Activate();
+            foreach (var listView in new[] { false, true })
+            {
+                vm.IsListView = listView; main.UpdateLayout();
+                FrameworkElement control = listView ? rows : tiles;
+                var viewer = Descendants<ScrollViewer>(control).First();
+                viewer.ScrollToVerticalOffset(0); main.UpdateLayout();
+                var bounds = (Rect)getBounds.Invoke(main, null)!;
+                var bottom = new Point(bounds.Right - 8, bounds.Bottom - 2);
+                var top = new Point(bounds.Right - 8, bounds.Top + 8);
+                Require((bool)begin.Invoke(main, [new Point(bounds.Left + .5, bounds.Top + .5)])!, "Edge scrolling starts with a captured marquee");
+                update.Invoke(main, [bottom]);
+                Require(timer.IsEnabled, "Dragging into the bottom edge starts the automatic scrolling timer");
+                timer.Stop(); // Drive the same scroll step deterministically without synthesizing a held OS mouse button.
+                var initialCount = vm.SelectedFilesCount;
+                for (var i = 0; i < 40; i++) { scroll.Invoke(main, [bottom]); timer.Stop(); }
+                Require(viewer.VerticalOffset > bounds.Height && vm.SelectedFilesCount > initialCount
+                        && vm.Files[0].IsSelected, "Scrolling extends selection and retains files that moved offscreen");
+                Require((listView ? rows.ItemContainerGenerator : tiles.ItemContainerGenerator).ContainerFromIndex(0) == null,
+                    "Selection survives recycling the original row or card");
+                Require((listView ? rows.SelectedItems : tiles.SelectedItems).Count == vm.SelectedFilesCount,
+                    "Offscreen selected files remain in the control selection for batch actions");
+                Require(canvas.Clip != null && bounds.Contains(new Rect(Canvas.GetLeft(box), Canvas.GetTop(box), box.Width, box.Height)),
+                    "The scrolling selection overlay remains clipped to the visible file viewport");
+                Capture(main, listView ? "selection-list-auto-scroll" : "selection-cards-auto-scroll");
+                var extendedCount = vm.SelectedFilesCount;
+                var center = new Point(bounds.Right - 8, bounds.Top + bounds.Height / 2);
+                update.Invoke(main, [center]);
+                Require(!timer.IsEnabled, "Moving away from the edges pauses scrolling");
+                var pausedOffset = viewer.VerticalOffset;
+                scroll.Invoke(main, [center]);
+                Require(viewer.VerticalOffset == pausedOffset, "The center does not scroll the file list");
+                update.Invoke(main, [top]);
+                Require(timer.IsEnabled, "Dragging into the top edge starts reverse scrolling");
+                timer.Stop();
+                for (var i = 0; i < 50; i++) { scroll.Invoke(main, [top]); timer.Stop(); }
+                Require(viewer.VerticalOffset == 0 && vm.SelectedFilesCount < extendedCount,
+                    "Reverse scrolling shrinks the selection back toward its original anchor");
+                update.Invoke(main, [bottom]); timer.Stop();
+                viewer.ScrollToVerticalOffset(viewer.ScrollableHeight); viewer.UpdateLayout();
+                scroll.Invoke(main, [bottom]);
+                Require(!timer.IsEnabled && Math.Abs(viewer.VerticalOffset - viewer.ScrollableHeight) < .5,
+                    "Scrolling stops at the end of the page");
+                end.Invoke(main, null);
+                Require(!timer.IsEnabled && !box.IsVisible, "Finishing the drag stops scrolling and clears its overlay");
+                viewer.ScrollToVerticalOffset(640); viewer.UpdateLayout();
+                begin.Invoke(main, [new Point(bounds.Left + .5, bounds.Top + bounds.Height / 2)]);
+                update.Invoke(main, [top]); timer.Stop();
+                for (var i = 0; i < 40; i++) { scroll.Invoke(main, [top]); timer.Stop(); }
+                Require(viewer.VerticalOffset == 0 && vm.Files[0].IsSelected && !vm.Files[^1].IsSelected,
+                    "A drag starting midway down the page selects earlier files when scrolling upward past its anchor");
+                end.Invoke(main, null);
+                viewer.ScrollToVerticalOffset(0); main.UpdateLayout();
+                foreach (var sideX in new[] { bounds.Left + 2, bounds.Right - 2, bounds.Left - 25, bounds.Right + 25 })
+                {
+                    viewer.ScrollToVerticalOffset(640); viewer.UpdateLayout();
+                    var startX = sideX < bounds.Left + bounds.Width / 2 ? bounds.Right - .5 : bounds.Left + .5;
+                    begin.Invoke(main, [new Point(startX, bounds.Top + .5)]);
+                    var lowerSide = new Point(sideX, bounds.Top + bounds.Height * .75);
+                    update.Invoke(main, [lowerSide]);
+                    Require(timer.IsEnabled, "The lower half of either side starts downward scrolling, including outside the viewport");
+                    timer.Stop(); var beforeSideScroll = viewer.VerticalOffset;
+                    for (var i = 0; i < 12; i++) { scroll.Invoke(main, [lowerSide]); timer.Stop(); }
+                    Require(viewer.VerticalOffset > beforeSideScroll && vm.SelectedFilesCount > 0,
+                        "A diagonal drag from the opposite upper corner continues selecting and scrolling at either side");
+                    var upperSide = new Point(sideX, bounds.Top + bounds.Height * .25);
+                    update.Invoke(main, [upperSide]);
+                    Require(timer.IsEnabled, "The upper half of either side reverses scrolling");
+                    timer.Stop(); var beforeReverse = viewer.VerticalOffset;
+                    for (var i = 0; i < 12; i++) { scroll.Invoke(main, [upperSide]); timer.Stop(); }
+                    Require(viewer.VerticalOffset < beforeReverse, "Side scrolling works upward as well as downward");
+                    end.Invoke(main, null);
+                }
+                foreach (var corner in new[] { new Point(bounds.Left - 25, bounds.Top - 25), new Point(bounds.Right + 25, bounds.Top - 25),
+                    new Point(bounds.Left - 25, bounds.Bottom + 25), new Point(bounds.Right + 25, bounds.Bottom + 25) })
+                {
+                    viewer.ScrollToVerticalOffset(640); viewer.UpdateLayout();
+                    var upward = corner.Y < bounds.Top;
+                    var start = new Point(corner.X < bounds.Left ? bounds.Right - .5 : bounds.Left + .5,
+                        upward ? bounds.Bottom - .5 : bounds.Top + .5);
+                    begin.Invoke(main, [start]); update.Invoke(main, [corner]);
+                    Require(timer.IsEnabled, "Dragging past any corner keeps edge scrolling active");
+                    timer.Stop(); var beforeCorner = viewer.VerticalOffset;
+                    for (var i = 0; i < 12; i++) { scroll.Invoke(main, [corner]); timer.Stop(); }
+                    Require(upward ? viewer.VerticalOffset < beforeCorner : viewer.VerticalOffset > beforeCorner,
+                        "All four corners scroll in the expected vertical direction");
+                    Require(vm.SelectedFilesCount > 0 && bounds.Contains(new Rect(Canvas.GetLeft(box), Canvas.GetTop(box), box.Width, box.Height)),
+                        "Diagonal outside-corner selection stays clipped and still selects files");
+                    if (corner.X < bounds.Left && !upward) Capture(main, listView ? "selection-list-right-top-to-left-bottom" : "selection-cards-right-top-to-left-bottom");
+                    end.Invoke(main, null);
+                }
+                viewer.ScrollToVerticalOffset(0); main.UpdateLayout();
+                begin.Invoke(main, [new Point(bounds.Left + .5, bounds.Top + .5)]); update.Invoke(main, [bottom]);
+                vm.IsListView = !listView;
+                Require(!timer.IsEnabled && !box.IsVisible, "Switching views ends edge scrolling");
+            }
+        }
+        finally
+        {
+            end.Invoke(main, null); tiles.UnselectAll(); rows.UnselectAll();
+            foreach (var file in vm.Files) file.IsSelected = false;
+            vm.SelectedFilesCount = 0; vm.SelectedFile = null;
+            ((TextBox)main.FindName("SearchBox")).Focus();
+            foreach (var control in new FrameworkElement[] { tiles, rows })
+                Descendants<ScrollViewer>(control).FirstOrDefault()?.ScrollToVerticalOffset(0);
+            vm.IsListView = false; main.UpdateLayout();
+            var tileViewer = Descendants<ScrollViewer>(tiles).First();
+            tileViewer.ScrollToVerticalOffset(0);
+            PumpUntil(() => tileViewer.VerticalOffset == 0 && tiles.ItemContainerGenerator.ContainerFromIndex(0) != null
+                && tiles.ItemContainerGenerator.ContainerFromIndex(99) == null);
+        }
+        Console.WriteLine("PASS marquee edge scrolling: cards/list, both directions, recycled selections, shrink, bounds and stop.");
     }
 
     private static void CheckPreviewRecovery(ServiceProvider original, string root)
@@ -542,6 +1128,75 @@ internal static class Program
         Require(nullCalls == 1, "Legitimate absent previews remain cached");
     }
 
+    private static void CheckSettingsLibraryMaintenance(MainWindow main, MainViewModel vm, string root)
+    {
+        Require(Descendants<Button>(main).All(b => !Equals(b.Content, "深度核对") && !Equals(b.Content, "重试失败预览") && !Equals(b.Content, "修复预览")),
+            "Library maintenance actions appear only in settings");
+        var window = new SettingsWindow { Owner = main };
+        window.Show();
+        var body = (StackPanel)window.FindName("SettingsBody");
+        var deep = (Button)window.FindName("DeepCheckButton");
+        var repair = (Button)window.FindName("RepairPreviewsButton");
+        var cancel = (Button)window.FindName("CancelMaintenanceButton");
+        var progress = (ProgressBar)window.FindName("MaintenanceProgress");
+        var status = (TextBlock)window.FindName("MaintenanceStatus");
+        try
+        {
+            Require(Equals(deep.Content, "深度核对") && Equals(repair.Content, "修复预览"), "Settings use clear library maintenance labels");
+            var countInput = (TextBox)window.FindName("VideoPreviewCountInput");
+            Require(countInput.Text == "1", "Video preview count defaults to one");
+            foreach (var invalid in new[] { "0", "-1", "1.5", "abc", "", "2147483648" })
+            {
+                countInput.Text = invalid;
+                PumpUntil(() => !window.IsVideoPreviewCountValid && !deep.IsEnabled);
+                Require(App.Settings.Current.VideoPreviewImageCount == 1 && window.VideoPreviewCountError.Length > 0,
+                    "Invalid preview counts do not change the last valid setting");
+                window.Close(); Require(window.IsVisible, "Invalid preview count must be corrected before saving settings");
+            }
+            countInput.Text = "2";
+            PumpUntil(() => window.IsVideoPreviewCountValid && deep.IsEnabled);
+            App.Settings.Save();
+            var persisted = new SettingsService(Path.Combine(root, "test-settings"));
+            Require(persisted.Current.VideoPreviewImageCount == 2, "A positive preview count persists across settings reloads");
+            countInput.Text = "1";
+            PumpUntil(() => App.Settings.Current.VideoPreviewImageCount == 1);
+            using (LibraryWriteLock.AcquireAsync(root).GetAwaiter().GetResult())
+            {
+                deep.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Require(!body.IsEnabled && progress.IsVisible && cancel.IsVisible, "Deep check exposes progress in settings and disables conflicting actions");
+                window.Close();
+                Require(window.IsVisible, "Closing a running check requests cancellation and waits for cleanup");
+                PumpUntil(() => body.IsEnabled && status.Text.Contains("取消"));
+                Require(!progress.IsVisible && !cancel.IsVisible, "Canceled deep check restores settings controls");
+            }
+            using (var db = new LibraryDbContext(root))
+            {
+                db.Files.Where(f => f.Id == 1).ExecuteUpdate(s => s.SetProperty(f => f.MetadataJson,
+                    "{\"PreviewStatus\":\"Failed\",\"PreviewError\":{\"Code\":\"IoError\",\"Message\":\"retry fixture\",\"Retryable\":true}}"));
+                db.Files.Where(f => f.Id == 2).ExecuteUpdate(s => s.SetProperty(f => f.MetadataJson, "{\"healthy-sentinel\":true}"));
+            }
+            repair.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => body.IsEnabled && status.Text == "预览修复完成。");
+            using (var db = new LibraryDbContext(root))
+                Require(!db.Files.Single(f => f.Id == 1).MetadataJson.Contains("retry fixture") && db.Files.Count() == 205
+                    && db.Files.Single(f => f.Id == 2).MetadataJson.Contains("healthy-sentinel"),
+                    "Repair previews updates only failed files");
+            repair.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => body.IsEnabled && status.Text == "没有需要修复的预览");
+            Require(!progress.IsVisible && !cancel.IsVisible, "No previews to repair displays an idle result in the settings status area");
+            Capture(window, "settings-no-previews-to-repair");
+            deep.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => body.IsEnabled && status.Text == "深度核对完成。");
+            using (var db = new LibraryDbContext(root))
+                Require(!db.Files.Single(f => f.Id == 2).MetadataJson.Contains("healthy-sentinel") && db.Files.Count() == 205,
+                    "Deep check also reanalyzes healthy files without changing the catalog size");
+            Require(window.LibraryUpdated, "Settings request a catalog refresh after maintenance");
+            Capture(window, "settings-library-maintenance");
+        }
+        finally { window.Close(); }
+        Reload(vm);
+    }
+
     private static void CheckBackupCancellation(SettingsWindow window)
     {
         var run = typeof(SettingsWindow).GetMethod("RunBackupOperationAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -580,6 +1235,12 @@ internal static class Program
             PumpUntil(() => menu.IsVisible && menu.ActualWidth > 0);
             Require(menu.Style == application.FindResource("FileContextMenu"), "File menu uses the shared popup style");
             var items = menu.Items.Cast<MenuItem>().Where(item => item.IsVisible).ToList();
+            var expectedOrder = target is ListBox ? new[] { "编辑标签", "删除文件" }
+                : new[] { "预览", "打开", "编辑标签", "重新关联文件", "删除文件" };
+            Require(items.Select(item => item.Header?.ToString()).SequenceEqual(expectedOrder), "Main file menus use the requested action order");
+            Require(menu.ActualWidth < 200, $"File menus have a narrower layout ({menu.ActualWidth:0} DIPs)");
+            Require(items.Count(item => Equals(item.Header, "预览")) == (target is ListBox ? 0 : 1),
+                "Quick preview is offered for single-file card and grid menus");
             Require(items.Any(item => item.Style == application.FindResource("FileMenuItem")), "Plain file menu items use the shared style");
             Require(items.Count(item => Equals(item.Header, "删除文件")) == 1,
                 "Only the applicable deletion action is shown");
@@ -588,6 +1249,14 @@ internal static class Program
                 $"The deletion action uses the danger foreground (actual: {delete.Foreground})");
             if (target is MaterialDesignThemes.Wpf.Card)
                 Require(ReferenceEquals(delete.CommandParameter, target.DataContext), "The card menu acts on the file under the pointer");
+            if (target is not ListBox)
+            {
+                var open = items.Single(item => Equals(item.Header, "打开"));
+                var doubleClick = target.InputBindings.OfType<MouseBinding>().Single(binding => binding.MouseAction == MouseAction.LeftDoubleClick);
+                Require(ReferenceEquals(open.Command, doubleClick.Command) && ReferenceEquals(open.CommandParameter, doubleClick.CommandParameter),
+                    "Open uses the exact same command and file as double-clicking");
+                Capture(menu, target is DataGrid ? "file-menu-grid" : "file-menu-card");
+            }
         }
         finally
         {
@@ -675,7 +1344,240 @@ internal static class Program
     }
 
     private static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }
-    private static void Capture(Window window, string name)
+
+    private sealed class CountingVideoMetadata(string appDirectory, string cacheDirectory) : MetadataExtractionService(appDirectory, cacheDirectory)
+    {
+        public int Probes { get; private set; }
+        protected override Task<IMediaInfo> ProbeVideoAsync(string path, CancellationToken token)
+        {
+            Probes++;
+            return base.ProbeVideoAsync(path, token);
+        }
+    }
+
+    private static void CheckEditTagSuggestions(MainWindow main, string root)
+    {
+        List<FileRecord> records;
+        using (var db = new LibraryDbContext(root))
+        {
+            records = db.Files.OrderBy(f => f.Id).Take(3).ToList();
+            db.Tags.AddRange(new Tag { Name = "suggest-common", Files = [records[0], records[1]] },
+                new Tag { Name = "suggest-partial", Files = [records[0]] },
+                new Tag { Name = "suggest-other", Files = [records[2]] },
+                new Tag { Name = "22", Files = [records[2]] },
+                new Tag { Name = "单独", Files = [records[2]] });
+            db.SaveChanges();
+            records = db.Files.Include(f => f.Tags).OrderBy(f => f.Id).Take(3).ToList();
+        }
+        try
+        {
+            foreach (var batch in new[] { false, true })
+            {
+                Window editor = batch ? new BatchTagEditWindow(records.Take(2).ToList()) : new TagEditWindow(records[0]);
+                editor.Owner = main;
+                var pending = batch ? ((BatchTagEditWindow)editor).TagsToAdd : ((TagEditWindow)editor).TagsToAdd;
+                try
+                {
+                    editor.Show();
+                    var input = (TextBox)editor.FindName("TagInputBox");
+                    var control = (TagSuggestions)editor.FindName("TagSuggestions");
+                    var popup = (System.Windows.Controls.Primitives.Popup)control.FindName("SuggestionsPopup");
+                    var choices = (ListBox)control.FindName("SuggestionsList");
+                    input.Focus();
+                    PumpUntil(() => popup.IsOpen && choices.Items.Contains("suggest-other"));
+                    Require(!choices.Items.Contains("suggest-common") && choices.Items.Contains("suggest-partial") == batch,
+                        "Tag editing excludes existing tags; batch offers tags missing from some files");
+                    if (batch)
+                    {
+                        CheckHorizontalTagLayout(choices);
+                        Capture((FrameworkElement)popup.Child, "batch-edit-tags-horizontal");
+                    }
+                    input.Text = "OTHER";
+                    PumpUntil(() => choices.Items.Count == 1 && choices.ItemContainerGenerator.ContainerFromIndex(0) != null);
+                    Require((string)choices.Items[0] == "suggest-other", "Tag editing filters existing suggestions ignoring case");
+                    Capture(editor, batch ? "batch-edit-tag-suggestions" : "edit-tag-suggestions");
+                    Capture((FrameworkElement)popup.Child, batch ? "batch-edit-tag-popup" : "edit-tag-popup");
+                    Descendants<Button>(choices).Single(b => Equals(b.CommandParameter, "suggest-other"))
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Require(pending.SequenceEqual(new[] { "suggest-other" }) && input.Text.Length == 0
+                            && !choices.Items.Contains("suggest-other"), "Click adds one tag, clears input and excludes it immediately");
+                    pending.Remove("suggest-other");
+                    Require(choices.Items.Contains("suggest-other"), "Removing a pending tag restores its suggestion");
+                    input.Text = "SUGGEST-OTHER,";
+                    Require(pending.Count == 1 && !choices.Items.Contains("suggest-other"), "Typed duplicates are excluded ignoring case");
+                    pending.Clear();
+                    input.Text = "OTHER";
+                    input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(input), 0, Key.Down)
+                        { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    choices.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(choices), 0, Key.Enter)
+                        { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    Require(pending.SequenceEqual(new[] { "suggest-other" }), "Arrow and Enter choose a suggested tag");
+                    input.Text = "brand-new,";
+                    Require(pending.Contains("brand-new"), "New tags can still be entered with separators");
+                    input.Text = "unmatched-tag";
+                    Require(!popup.IsOpen, "No matches hides the suggestion popup");
+                    input.Clear();
+                    input.Focus();
+                    control.Refresh();
+                    input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(input), 0, Key.Escape)
+                        { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    Require(!popup.IsOpen && editor.IsVisible, "Escape dismisses suggestions without closing the editor");
+                }
+                finally { editor.Close(); }
+            }
+
+            var saving = new TagEditWindow(records[0]) { Owner = main };
+            Exception? saveError = null;
+            saving.Dispatcher.InvokeAsync(() =>
+            {
+                try
+                {
+                    var input = (TextBox)saving.FindName("TagInputBox");
+                    var control = (TagSuggestions)saving.FindName("TagSuggestions");
+                    var popup = (System.Windows.Controls.Primitives.Popup)control.FindName("SuggestionsPopup");
+                    var choices = (ListBox)control.FindName("SuggestionsList");
+                    input.Focus();
+                    input.Text = "OTHER";
+                    PumpUntil(() => popup.IsOpen && Descendants<Button>(choices).Any());
+                    Descendants<Button>(choices).Single(b => Equals(b.CommandParameter, "suggest-other"))
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    ((Button)saving.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                catch (Exception ex) { saveError = ex; saving.Close(); }
+            }, DispatcherPriority.ApplicationIdle);
+            Require(saving.ShowDialog() == true && saveError == null, "Suggested tags save through the existing editor flow");
+            using var verify = new LibraryDbContext(root);
+            Require(verify.Files.Include(f => f.Tags).Single(f => f.Id == records[0].Id).Tags.Any(t => t.Name == "suggest-other"),
+                "Clicked suggestion is persisted on the file");
+        }
+        finally
+        {
+            using var db = new LibraryDbContext(root);
+            db.Tags.Where(t => t.Name.StartsWith("suggest-") || t.Name == "brand-new" || t.Name == "22" || t.Name == "单独").ExecuteDelete();
+        }
+        Console.WriteLine("PASS tag edit suggestions: filtering, exclusion, click, keyboard, batch and persistence.");
+    }
+
+    private static void CheckTagVirtualization(MainWindow main, MainViewModel vm, string root)
+    {
+        using (var db = new LibraryDbContext(root))
+        {
+            var files = db.Files.OrderBy(f => f.Id).ToList();
+            db.Tags.AddRange(Enumerable.Range(0, 500).Select(i => new Tag { Name = $"virtual-tag-{i:D4}", Files = [files[i % files.Count]] }));
+            db.SaveChanges();
+        }
+        Reload(vm); main.UpdateLayout();
+        var index = (ListBox)main.FindName("TagIndexList");
+        var realized = Enumerable.Range(0, index.Items.Count).Count(i => index.ItemContainerGenerator.ContainerFromIndex(i) != null);
+        Require(realized > 0 && realized < 100, $"Tag sidebar virtualizes {realized}/500 rows");
+        var popup = (System.Windows.Controls.Primitives.Popup)main.FindName("TagSuggestionsPopup");
+        popup.IsOpen = true;
+        var suggestions = (ListBox)main.FindName("TagSuggestionsList");
+        PumpUntil(() => suggestions.IsVisible && suggestions.ItemContainerGenerator.ContainerFromIndex(0) != null);
+        realized = Enumerable.Range(0, suggestions.Items.Count).Count(i => suggestions.ItemContainerGenerator.ContainerFromIndex(i) != null);
+        Require(realized > 0 && realized < 100, $"Tag suggestions virtualize {realized}/500 rows");
+        CheckHorizontalTagLayout(suggestions);
+        var suggestionScroll = Descendants<ScrollViewer>(suggestions).First();
+        suggestions.ScrollIntoView(suggestions.Items[^1]); suggestions.UpdateLayout();
+        PumpUntil(() => suggestions.ItemContainerGenerator.ContainerFromIndex(499) != null);
+        Require(suggestionScroll.VerticalOffset > 0 && suggestions.ItemContainerGenerator.ContainerFromIndex(0) == null,
+            "Wrapped suggestions scroll to the last tag and recycle earlier rows");
+        suggestionScroll.ScrollToVerticalOffset(0); suggestions.UpdateLayout();
+        PumpUntil(() => suggestions.ItemContainerGenerator.ContainerFromIndex(0) != null);
+        var popupWidth = popup.Width;
+        popup.Width = 240; suggestions.UpdateLayout();
+        CheckHorizontalTagLayout(suggestions);
+        Capture((FrameworkElement)popup.Child, "tag-suggestions-narrow");
+        popup.Width = popupWidth; suggestions.UpdateLayout();
+        var suggestion = Descendants<Button>(suggestions).First(b => b.CommandParameter is string);
+        suggestions.UpdateLayout(); Capture((FrameworkElement)popup.Child, "tag-suggestions");
+        var selectedName = (string)suggestion.CommandParameter;
+        suggestion.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        PumpUntil(() => !vm.IsLoading && vm.SearchTags.Contains(selectedName));
+        Require(vm.TotalFiles == 1 && vm.FilteredAvailableTags.All(t => t.Name != selectedName),
+            "Virtualized suggestions still select tags and exclude the selected tag");
+        var clear = vm.ClearFiltersCommand.ExecuteAsync(null);
+        PumpUntil(() => clear.IsCompleted && !vm.IsLoading && vm.TotalFiles == 205);
+        clear.GetAwaiter().GetResult();
+        popup.IsOpen = false;
+        index.ScrollIntoView(index.Items[^1]); main.UpdateLayout();
+        PumpUntil(() => index.ItemContainerGenerator.ContainerFromIndex(499) != null);
+        var scroll = Descendants<ScrollViewer>(index).First(); var offset = scroll.VerticalOffset;
+        var retained = vm.AvailableTags.ToArray();
+        var changes = 0;
+        System.Collections.Specialized.NotifyCollectionChangedEventHandler changed = (_, _) => changes++;
+        vm.AvailableTags.CollectionChanged += changed; vm.FilteredAvailableTags.CollectionChanged += changed;
+        try
+        {
+            Reload(vm); main.UpdateLayout();
+            Require(changes == 0 && vm.AvailableTags.SequenceEqual(retained) && Math.Abs(scroll.VerticalOffset - offset) < 1,
+                "Unchanged summaries preserve tag objects, collections and scroll position");
+            var tag = retained[0]; var notified = new HashSet<string?>();
+            tag.PropertyChanged += (_, e) => notified.Add(e.PropertyName);
+            using (var db = new LibraryDbContext(root))
+            {
+                var stored = db.Tags.Include(t => t.Files).Single(t => t.Id == tag.Id);
+                stored.Name = "virtual-tag-renamed";
+                stored.Files.Add(db.Files.OrderBy(f => f.Id).First(f => f.Id != stored.Files.Single().Id));
+                db.SaveChanges();
+            }
+            Reload(vm);
+            Require(vm.AvailableTags.Contains(tag) && tag.Name == "virtual-tag-renamed" && tag.Count == 2
+                    && notified.Contains(nameof(TagSummary.Name)) && notified.Contains(nameof(TagSummary.Count)),
+                "Changed tag summaries update retained objects with binding notifications");
+            Capture(main, "tag-virtualization");
+        }
+        finally
+        {
+            vm.AvailableTags.CollectionChanged -= changed; vm.FilteredAvailableTags.CollectionChanged -= changed;
+            using var db = new LibraryDbContext(root);
+            db.Tags.Where(t => t.Name.StartsWith("virtual-tag-")).ExecuteDelete();
+            Reload(vm);
+        }
+    }
+    private static void CheckHorizontalTagLayout(ListBox list)
+    {
+        list.UpdateLayout();
+        var items = Enumerable.Range(0, list.Items.Count)
+            .Select(i => list.ItemContainerGenerator.ContainerFromIndex(i) as ListBoxItem)
+            .Where(item => item != null && item.IsVisible).Cast<ListBoxItem>().ToArray();
+        Require(items.Length > 1, "Horizontal tag layout realizes multiple choices");
+        var panel = Descendants<VirtualizingTagPanel>(list).Single();
+        foreach (var item in items)
+        foreach (var label in Descendants<TextBlock>(item))
+        {
+            var natural = new TextBlock { Text = label.Text, FontFamily = label.FontFamily, FontSize = label.FontSize,
+                FontWeight = label.FontWeight, FontStyle = label.FontStyle, FontStretch = label.FontStretch };
+            natural.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            if (natural.DesiredSize.Width < panel.ViewportWidth - 32)
+            {
+                Require(label.ActualWidth >= natural.DesiredSize.Width - .5, "Tag labels that fit are displayed fully without clipping");
+                var labelBounds = label.TransformToVisual(item).TransformBounds(new Rect(label.RenderSize));
+                Require(labelBounds.Right <= item.ActualWidth + .5, "A tag container is wide enough to show its full label");
+                if (VisualTreeHelper.GetParent(label) is Border chip)
+                {
+                    var contentBounds = label.TransformToVisual(chip).TransformBounds(new Rect(label.RenderSize));
+                    Require(contentBounds.Right <= chip.ActualWidth - chip.Padding.Right - chip.BorderThickness.Right + .5,
+                        "Tag text fits inside the chip's padding without clipping");
+                }
+            }
+        }
+        var rects = items.Select(item => item.TransformToVisual(panel).TransformBounds(new Rect(item.RenderSize))).ToArray();
+        for (var i = 1; i < rects.Length; i++)
+        {
+            var previous = rects[i - 1]; var current = rects[i];
+            if (Math.Abs(previous.Top - current.Top) < .5)
+                Require(current.Left >= previous.Right - .5, "Tags on one row follow each other horizontally without overlap");
+            else
+                Require(previous.Right + current.Width > panel.ViewportWidth - .5,
+                    "A tag wraps only when it cannot fit in the remaining row width");
+            Require(current.Right <= panel.ViewportWidth + .5, "Wrapped tags stay inside the popup width");
+        }
+        if (rects[0].Width + rects[1].Width <= panel.ViewportWidth)
+            Require(Math.Abs(rects[0].Top - rects[1].Top) < .5, "Tags that fit share the first row");
+    }
+
+    private static void Capture(FrameworkElement window, string name)
     {
         if (!Environment.GetCommandLineArgs().Contains("--screenshots")) return;
         window.UpdateLayout();

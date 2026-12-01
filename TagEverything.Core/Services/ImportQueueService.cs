@@ -36,6 +36,22 @@ public sealed class ImportQueueService(ImportAnalysisService analysis)
         var skipped = 0;
         var current = 0;
         var acquired = false;
+        var activePosition = -1;
+        using var analysisStop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        Task<FileImportContext>? prepared = null;
+
+        Task<FileImportContext> StartAnalysis(int position) => Task.Run(() =>
+        {
+            var path = files[position];
+            var itemProgress = new InlineProgress<OperationProgress>(p =>
+            {
+                // Lookahead work must not replace the current file's confirmation/copy progress.
+                if (Volatile.Read(ref activePosition) == position)
+                    progress?.Report(new(position + 1, files.Count, Path.GetFileName(path), p.Stage, p.Percent));
+            });
+            return analysis.AnalyzeAsync(path, itemProgress, analysisStop.Token);
+        }, analysisStop.Token);
+
         try
         {
             await _queue.WaitAsync(token);
@@ -45,11 +61,19 @@ public sealed class ImportQueueService(ImportAnalysisService analysis)
                 token.ThrowIfCancellationRequested();
                 var index = current + 1;
                 var path = files[current];
-                var itemProgress = new InlineProgress<OperationProgress>(p => progress?.Report(new(index, files.Count, Path.GetFileName(path), p.Stage, p.Percent)));
+                Volatile.Write(ref activePosition, current);
+                progress?.Report(new(index, files.Count, Path.GetFileName(path), "准备解析", 0));
                 try
                 {
-                    var context = await analysis.AnalyzeAsync(path, itemProgress, token);
+                    var pending = prepared ?? StartAnalysis(current);
+                    prepared = null;
+                    var context = await pending;
                     context.RegisterInPlace = registerInPlace;
+                    Volatile.Write(ref activePosition, -1);
+                    progress?.Report(new(index, files.Count, Path.GetFileName(path), "等待确认", 100));
+                    // Retain at most one next-file context. Confirmation and database writes
+                    // stay in input order, including failures and duplicate decisions.
+                    if (current + 1 < files.Count) prepared = StartAnalysis(current + 1);
                     var outcome = await confirm(context, token);
                     if (outcome == ImportOutcome.Imported) completed++;
                     else if (outcome == ImportOutcome.Skipped) skipped++;
@@ -70,7 +94,18 @@ public sealed class ImportQueueService(ImportAnalysisService analysis)
             outcomes.AddRange(files.Skip(current).Select(path => new ImportQueueItemResult(path, ImportOutcome.Canceled)));
             return new(failures, completed, skipped, true) { Items = outcomes };
         }
-        finally { if (acquired) _queue.Release(); }
+        finally
+        {
+            Volatile.Write(ref activePosition, -1);
+            analysisStop.Cancel();
+            if (prepared != null)
+            {
+                // Observe unused failures and drain canceled FFmpeg/hash work before the next run.
+                try { await prepared; }
+                catch (Exception) { }
+            }
+            if (acquired) _queue.Release();
+        }
     }
 }
 

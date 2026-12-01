@@ -21,9 +21,21 @@ internal sealed class TestLibrary : IAsyncDisposable
     }
     public ValueTask DisposeAsync()
     {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        ClearPool(Root);
         if (Directory.Exists(Root)) Directory.Delete(Root, true);
         return ValueTask.CompletedTask;
+    }
+    internal static void ClearPool(string root)
+    {
+        // Other test classes may still be using their own independent databases.
+        if (!Directory.Exists(root)) return;
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (var path in Directory.EnumerateFiles(root, "*.db", options))
+        {
+            using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            { DataSource = path }.ToString());
+            Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
+        }
     }
 }
 

@@ -17,6 +17,24 @@
         <converters:InverseBooleanToVisibilityConverter x:Key="InverseBooleanToVisibilityConverter" />
         <converters:FileSizeConverter x:Key="FileSizeConverter" />
         <converters:LibraryFilePathConverter x:Key="LibraryFilePathConverter" />
+        <Style x:Key="TagListItemStyle" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="TagSuggestionItemStyle" TargetType="ListBoxItem" BasedOn="{StaticResource TagListItemStyle}">
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        </Style>
         <Style x:Key="FilterLabel" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
             <Setter Property="FontSize" Value="12"/>
@@ -66,7 +84,6 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Command="{Binding ClearFiltersCommand}" Content="清空筛选" Style="{StaticResource QuietButton}" Margin="0,0,10,0" Visibility="{Binding HasFilters, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                     <Button Command="{Binding RefreshCommand}" Style="{StaticResource QuietButton}" ToolTip="刷新文件列表" AutomationProperties.Name="刷新文件列表" Margin="0,0,10,0" Padding="10,0"><materialDesign:PackIcon Kind="Refresh" Width="18" Height="18"/></Button>
-                    <Button Command="{Binding DeepRefreshCommand}" Content="深度核对" Style="{StaticResource QuietButton}" Margin="0,0,10,0" ToolTip="重新计算所有文件的哈希、预览和视频特征，可取消"/>
                     <ToggleButton IsChecked="{Binding IsListView}" Style="{StaticResource MaterialDesignActionToggleButton}" Margin="0,0,12,0" ToolTip="切换卡片 / 列表视图" AutomationProperties.Name="切换文件视图">
                         <materialDesign:PackIcon Kind="ViewGrid" Width="22" Height="22"/>
                         <materialDesign:ToggleButtonAssist.OnContent><materialDesign:PackIcon Kind="ViewList" Width="22" Height="22"/></materialDesign:ToggleButtonAssist.OnContent>
@@ -127,18 +144,20 @@
                                 <Border.Effect>
                                     <DropShadowEffect BlurRadius="10" Opacity="0.2" ShadowDepth="2"/>
                                 </Border.Effect>
-                                <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="280">
-                                    <ItemsControl ItemsSource="{Binding FilteredAvailableTags}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <WrapPanel />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
+                                    <ListBox x:Name="TagSuggestionsList" ItemsSource="{Binding FilteredAvailableTags}" MaxHeight="260"
+                                             Style="{x:Null}" BorderThickness="0" Background="Transparent"
+                                             ItemContainerStyle="{StaticResource TagSuggestionItemStyle}"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                                        <ListBox.ItemsPanel>
+                                            <ItemsPanelTemplate><controls:VirtualizingTagPanel/></ItemsPanelTemplate>
+                                        </ListBox.ItemsPanel>
+                                        <ListBox.ItemTemplate>
                                             <DataTemplate>
                                                 <Button Style="{StaticResource MaterialDesignFlatButton}"
                                                         Click="TagSuggestion_Click"
                                                         CommandParameter="{Binding Name}"
+                                                        HorizontalAlignment="Left" HorizontalContentAlignment="Left" MinWidth="0" MinHeight="0"
                                                         Padding="4,2" Margin="0,0,4,4" Height="Auto">
                                                     <Border Background="{Binding Name, Converter={StaticResource TagColorConverter}}"
                                                             BorderBrush="{Binding Name, Converter={StaticResource TagColorConverter}}" BorderThickness="1"
@@ -147,9 +166,8 @@
                                                     </Border>
                                                 </Button>
                                             </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
                             </Border>
                         </Popup>
                     </Grid>
@@ -250,9 +268,12 @@
                     </Border>
                     <TextBlock Text="标签索引" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="12,26,0,0"/>
                 </StackPanel>
-                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <ItemsControl ItemsSource="{Binding AvailableTags}">
-                        <ItemsControl.ItemTemplate>
+                    <ListBox x:Name="TagIndexList" Grid.Row="2" ItemsSource="{Binding AvailableTags}"
+                             Style="{x:Null}" BorderThickness="0" Background="Transparent"
+                             ItemContainerStyle="{StaticResource TagListItemStyle}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                        <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Button Click="TagSuggestion_Click" CommandParameter="{Binding Name}" ToolTip="{Binding Name}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Stretch" Padding="10,0" Height="38" Margin="0,0,0,4">
                                     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -262,9 +283,8 @@
                                     </Grid>
                                 </Button>
                             </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
                 <StackPanel Grid.Row="3" Margin="0,20,0,0">
                     <StackPanel Visibility="{Binding IsReconciling, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="0,0,0,12">
                         <TextBlock Text="{Binding ScanStatus}" TextWrapping="Wrap" FontSize="11"/>
@@ -289,7 +309,8 @@
         <Grid Grid.Row="1" Grid.Column="1" Background="Transparent" x:Name="MainGrid"
               PreviewMouseLeftButtonDown="MainScrollViewer_PreviewMouseLeftButtonDown"
               MouseMove="MainScrollViewer_PreviewMouseMove"
-              MouseLeftButtonUp="MainScrollViewer_PreviewMouseLeftButtonUp">
+              MouseLeftButtonUp="MainScrollViewer_PreviewMouseLeftButtonUp"
+              LostMouseCapture="MainGrid_LostMouseCapture" SizeChanged="MainGrid_SizeChanged">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                 <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding TotalFiles}" Value="0"/><Condition Binding="{Binding IsLoading}" Value="False"/></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible"/></MultiDataTrigger></Style.Triggers></Style></StackPanel.Style>
                 <Border Background="#E8EBFA" CornerRadius="24" Width="88" Height="88" HorizontalAlignment="Center" Margin="0,0,0,20"><materialDesign:PackIcon Kind="FolderMultiple" Width="40" Height="40" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
@@ -304,6 +325,7 @@
                          Background="Transparent" BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                          SelectionChanged="ListBox_SelectionChanged"
+                         PreviewKeyDown="Files_PreviewKeyDown"
                          Tag="{Binding}"
                          Visibility="{Binding IsListView, Converter={StaticResource InverseBooleanToVisibilityConverter}}"
                          x:Name="FilesListBox">
@@ -388,10 +410,15 @@
                                 </materialDesign:Card.InputBindings>
                                 <materialDesign:Card.ContextMenu>
                                     <ContextMenu Style="{StaticResource FileContextMenu}" DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
-                                        <MenuItem Header="重新关联缺失文件" Style="{StaticResource FileMenuItem}" Command="{Binding RelinkFileCommand}" CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                        <MenuItem Header="预览" InputGestureText="空格" Style="{StaticResource FileMenuItem}" Command="{Binding PreviewFileCommand}"
+                                                  CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                  Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}">
+                                            <MenuItem.Icon><materialDesign:PackIcon Kind="EyeOutline"/></MenuItem.Icon>
+                                        </MenuItem>
+                                        <MenuItem Header="打开" Style="{StaticResource FileMenuItem}" Command="{Binding OpenFileCommand}" CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                   Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}">
                                             <MenuItem.Icon>
-                                                <materialDesign:PackIcon Kind="LinkVariant" />
+                                                <materialDesign:PackIcon Kind="OpenInNew" />
                                             </MenuItem.Icon>
                                         </MenuItem>
                                         <MenuItem Header="编辑标签" Style="{StaticResource FileMenuItem}" Command="{Binding EditTagsCommand}" CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
@@ -399,6 +426,10 @@
                                             <MenuItem.Icon>
                                                 <materialDesign:PackIcon Kind="TagEdit" />
                                             </MenuItem.Icon>
+                                        </MenuItem>
+                                        <MenuItem Header="重新关联文件" Style="{StaticResource FileMenuItem}" Command="{Binding RelinkFileCommand}" CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                  Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}">
+                                            <MenuItem.Icon><materialDesign:PackIcon Kind="LinkVariant"/></MenuItem.Icon>
                                         </MenuItem>
                                         <MenuItem Header="删除文件" Style="{StaticResource DeleteFileMenuItem}" Command="{Binding DeleteFileCommand}" CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                   Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}">
@@ -422,7 +453,7 @@
                                 </materialDesign:Card.ContextMenu>
                                 <StackPanel>
                                     <Border Height="132" Margin="0,0,0,12" Background="#EEF1F8" CornerRadius="8" ClipToBounds="True">
-                                        <controls:FilePreview RecordId="{Binding Id}" Revision="{Binding PreviewRevision}" Thumbnail="{Binding Thumbnail}" FilePath="{Binding AvailableRelativePath, Converter={StaticResource LibraryFilePathConverter}}"/>
+                                        <controls:FilePreview RecordId="{Binding Id}" Revision="{Binding PreviewRevision}" Thumbnail="{Binding Thumbnail}" FilePath="{Binding AvailableRelativePath, Converter={StaticResource LibraryFilePathConverter}}" ToolTip="{Binding PreviewWarning}"/>
                                     </Border>
                                     <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}" Margin="0,0,0,4"/>
                                     <Grid Margin="0,4,0,0">
@@ -470,17 +501,23 @@
                               Visibility="{Binding IsListView, Converter={StaticResource BooleanToVisibilityConverter}}"
                               SelectionMode="Extended" SelectionUnit="FullRow"
                               SelectionChanged="DataGrid_SelectionChanged" Sorting="DataGrid_Sorting"
+                              PreviewKeyDown="Files_PreviewKeyDown"
                               HeadersVisibility="Column" Background="White" BorderThickness="0" RowHeight="52" ColumnHeaderHeight="44" ColumnHeaderStyle="{StaticResource SortableColumnHeader}" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{StaticResource LineBrush}" AlternatingRowBackground="#FAFBFE" CanUserAddRows="False"
-                              EnableRowVirtualization="True" EnableColumnVirtualization="True" x:Name="FilesDataGrid" Tag="{Binding}">
+                              EnableRowVirtualization="True" EnableColumnVirtualization="True" VirtualizingPanel.ScrollUnit="Pixel" x:Name="FilesDataGrid" Tag="{Binding}">
                         <DataGrid.InputBindings>
                             <MouseBinding Gesture="LeftDoubleClick" Command="{Binding OpenFileCommand}" CommandParameter="{Binding SelectedItem, ElementName=FilesDataGrid}" />
                         </DataGrid.InputBindings>
                         <DataGrid.ContextMenu>
                             <ContextMenu Style="{StaticResource FileContextMenu}" DataContext="{Binding RelativeSource={RelativeSource Self}, Path=PlacementTarget.Tag}">
-                                <MenuItem Header="重新关联缺失文件" Style="{StaticResource FileMenuItem}" Command="{Binding RelinkFileCommand}" CommandParameter="{Binding SelectedFile}"
+                                <MenuItem Header="预览" InputGestureText="空格" Style="{StaticResource FileMenuItem}" Command="{Binding PreviewFileCommand}"
+                                          CommandParameter="{Binding SelectedFile}"
+                                          Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}">
+                                    <MenuItem.Icon><materialDesign:PackIcon Kind="EyeOutline"/></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="打开" Style="{StaticResource FileMenuItem}" Command="{Binding OpenFileCommand}" CommandParameter="{Binding SelectedFile}"
                                           Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}">
                                     <MenuItem.Icon>
-                                        <materialDesign:PackIcon Kind="LinkVariant" />
+                                        <materialDesign:PackIcon Kind="OpenInNew" />
                                     </MenuItem.Icon>
                                 </MenuItem>
                                 <MenuItem Header="编辑标签" Style="{StaticResource FileMenuItem}" Command="{Binding EditTagsCommand}" CommandParameter="{Binding SelectedFile}"
@@ -488,6 +525,10 @@
                                     <MenuItem.Icon>
                                         <materialDesign:PackIcon Kind="TagEdit" />
                                     </MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="重新关联文件" Style="{StaticResource FileMenuItem}" Command="{Binding RelinkFileCommand}" CommandParameter="{Binding SelectedFile}"
+                                          Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}">
+                                    <MenuItem.Icon><materialDesign:PackIcon Kind="LinkVariant"/></MenuItem.Icon>
                                 </MenuItem>
                                 <MenuItem Header="删除文件" Style="{StaticResource DeleteFileMenuItem}" Command="{Binding DeleteFileCommand}" CommandParameter="{Binding SelectedFile}"
                                           Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}">
@@ -539,7 +580,7 @@
                         </DataGrid.Columns>
                     </DataGrid>
 
-                    <Canvas x:Name="SelectionCanvas" IsHitTestVisible="False">
+                    <Canvas x:Name="SelectionCanvas" IsHitTestVisible="False" ClipToBounds="True">
                         <Rectangle x:Name="SelectionBox" Fill="#400078D7" Stroke="#FF0078D7" StrokeThickness="1" Visibility="Collapsed"/>
                     </Canvas>
                 </Grid>

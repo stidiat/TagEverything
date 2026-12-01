@@ -98,6 +98,8 @@ namespace TagEverything.Core.Migrations
 
                     b.Property<byte[]>("Thumbnail")
                         .HasColumnType("BLOB");
+                    b.Property<byte[]>("PreviewImagesData")
+                        .HasColumnType("BLOB");
 
                     b.HasKey("Id");
 

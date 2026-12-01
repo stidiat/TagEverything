@@ -6,13 +6,18 @@ using Xabe.FFmpeg.Downloader;
 
 namespace TagEverything.Core.Services;
 
-public sealed record MediaPreview(byte[]? Thumbnail, IReadOnlyList<ulong> DHashes)
+public sealed record MediaPreviewError(string Code, string Message, bool Retryable);
+public sealed record MediaMetadata(string Json, IMediaInfo? VideoInfo, MediaPreviewError? Error = null);
+public sealed record MediaPreview(byte[]? Thumbnail, IReadOnlyList<ulong> DHashes, MediaPreviewError? Error = null)
 {
+    public IReadOnlyList<PreviewImage> Images { get; init; } = [];
     public ulong PrimaryHash => DHashes.FirstOrDefault();
+    public string Status => Error?.Code == "UnsupportedFormat" ? "Unsupported" : Error != null ? "Failed" : Thumbnail != null ? "Ready" : "Unsupported";
 }
 
 public class MetadataExtractionService
 {
+    public const string VisualAlgorithm = "dHash-64-auto-orient-v2";
     private readonly SemaphoreSlim _initialization = new(1, 1);
     private readonly string _appDirectory;
     private readonly string _cacheDirectory;
@@ -66,15 +71,23 @@ public class MetadataExtractionService
     }
 
     public async Task<string> ExtractMetadataAsync(string filePath, bool isVideo, CancellationToken token = default)
+        => (await ExtractMetadataWithProbeAsync(filePath, isVideo, token)).Json;
+
+    // The result belongs to this analysis only; it cannot become a stale cross-file probe cache.
+    public virtual async Task<MediaMetadata> ExtractMetadataWithProbeAsync(string filePath, bool isVideo, CancellationToken token = default)
     {
         var file = new FileInfo(filePath);
         var json = JObject.FromObject(new { Size = file.Length, CreationTime = file.CreationTimeUtc, ModificationTime = file.LastWriteTimeUtc });
+        MediaPreviewError? error = null;
+        IMediaInfo? info = null;
         if (isVideo)
         {
+            var preparingComponents = true;
             try
             {
                 await EnsureFFmpegInitializedAsync(token);
-                var info = await FFmpeg.GetMediaInfo(filePath, token);
+                preparingComponents = false;
+                info = await ProbeVideoAsync(filePath, token);
                 var video = info.VideoStreams.FirstOrDefault();
                 if (video != null)
                 {
@@ -86,10 +99,17 @@ public class MetadataExtractionService
                 }
             }
             catch (OperationCanceledException) { throw; }
-            catch (Exception ex) { json["Error"] = ex.Message; }
+            catch (Exception ex)
+            {
+                json["Error"] = ex.Message;
+                error = new(preparingComponents ? "ComponentUnavailable" : "ProbeFailed", ex.Message, true);
+                DiagnosticLog.Default.Write("media-metadata", filePath, ex);
+            }
         }
-        return json.ToString(Formatting.None);
+        return new(json.ToString(Formatting.None), info, error);
     }
+
+    protected virtual Task<IMediaInfo> ProbeVideoAsync(string path, CancellationToken token) => FFmpeg.GetMediaInfo(path, token);
 
     private static ulong ComputeDHash(MagickImage image)
     {
@@ -112,38 +132,79 @@ public class MetadataExtractionService
         return hash;
     }
 
-    public async Task<MediaPreview> ExtractPreviewAsync(string path, string extension, CancellationToken token = default)
+    public async Task<MediaPreview> ExtractPreviewAsync(string path, string extension, CancellationToken token = default,
+        IMediaInfo? videoInfo = null, int videoPreviewImageCount = 1)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(videoPreviewImageCount);
+        var preparingComponents = false;
         try
         {
             if (IsImageFile(extension)) return await Task.Run(() => ReadPreview(path), token);
             if (!IsVideoFile(extension)) return new(null, []);
+            preparingComponents = true;
             await EnsureFFmpegInitializedAsync(token);
-            var info = await FFmpeg.GetMediaInfo(path, token);
-            var hashes = new List<ulong>();
+            preparingComponents = false;
+            var info = videoInfo ?? await ProbeVideoAsync(path, token);
+            var duration = info.Duration.TotalSeconds;
+            var stream = info.VideoStreams.FirstOrDefault() ?? throw new NotSupportedException("文件中没有可供预览的视频轨道。");
+            var hashes = new Dictionary<long, ulong>();
+            var images = new List<PreviewImage>();
             byte[]? thumbnail = null;
-            foreach (var fraction in new[] { .1, .5, .9 })
+            var featureTimes = new[] { .1, .5, .9 }.Select(f => TimeSpan.FromSeconds(Math.Max(0, duration * f))).ToArray();
+            // Merge two sorted sequences without allocating a list of all requested sample times.
+            var featureIndex = 0;
+            long previewIndex = 1;
+            while (previewIndex <= videoPreviewImageCount || featureIndex < featureTimes.Length)
             {
                 token.ThrowIfCancellationRequested();
+                var previewTime = previewIndex <= videoPreviewImageCount
+                    ? TimeSpan.FromSeconds(Math.Max(0, duration * (previewIndex / (videoPreviewImageCount + 1d)))) : TimeSpan.MaxValue;
+                var featureTime = featureIndex < featureTimes.Length ? featureTimes[featureIndex] : TimeSpan.MaxValue;
+                var time = previewTime <= featureTime ? previewTime : featureTime;
+                var isPreview = time == previewTime;
+                var isFeature = time == featureTime;
                 var temporary = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".png");
                 try
                 {
-                    var conversion = await FFmpeg.Conversions.FromSnippet.Snapshot(path, temporary,
-                        TimeSpan.FromSeconds(Math.Max(0, info.Duration.TotalSeconds * fraction)));
+                    // FromSnippet.Snapshot probes the input again for every frame. Reuse
+                    // this analysis's stream instead; conversions execute sequentially.
+                    var conversion = FFmpeg.Conversions.New()
+                        .AddStream(stream.SetOutputFramesCount(1).SetSeek(time))
+                        .SetOutput(temporary);
                     await conversion.Start(token);
                     var frame = await Task.Run(() => ReadPreview(temporary), token);
-                    thumbnail ??= frame.Thumbnail;
-                    hashes.AddRange(frame.DHashes);
+                    if (isPreview)
+                    {
+                        thumbnail ??= frame.Thumbnail;
+                        images.Add(new(frame.Images[0].Data, time.TotalSeconds));
+                        previewIndex++;
+                    }
+                    if (isFeature)
+                    {
+                        hashes[time.Ticks] = frame.PrimaryHash;
+                        featureIndex++;
+                    }
                 }
                 finally
                 {
                     try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 }
             }
-            return new(thumbnail, hashes);
+            return new(thumbnail, featureTimes.Select(t => hashes[t.Ticks]).ToArray()) { Images = images };
         }
         catch (OperationCanceledException) { throw; }
-        catch { return new(null, []); }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Default.Write("media-preview", path, ex);
+            var code = preparingComponents ? "ComponentUnavailable" : ex switch
+            {
+                NotSupportedException => "UnsupportedFormat",
+                UnauthorizedAccessException => "AccessDenied",
+                IOException => "IoError",
+                _ => "DecodeFailed"
+            };
+            return new(null, [], new(code, ex.Message, code != "UnsupportedFormat"));
+        }
     }
 
     private static MediaPreview ReadPreview(string path)
@@ -152,15 +213,17 @@ public class MetadataExtractionService
         Span<byte> header = stackalloc byte[12];
         input.ReadExactly(header);
         var format = RasterFormat(header);
-        if (format == MagickFormat.Unknown) return new(null, []);
+        if (format == MagickFormat.Unknown) throw new NotSupportedException("文件内容不是支持的栅格图片格式。");
         input.Position = 0;
         using var image = new MagickImage(input, new MagickReadSettings { Format = format, FrameIndex = 0, FrameCount = 1 });
-        var hash = ComputeDHash(image);
         image.AutoOrient();
-        image.Resize(480, 320);
+        var hash = ComputeDHash(image);
+        image.Resize(new MagickGeometry(1280, 960) { Greater = true });
         image.Strip();
         image.Quality = 80;
-        return new(image.ToByteArray(MagickFormat.Jpeg), [hash]);
+        var fullPreview = image.ToByteArray(MagickFormat.Jpeg);
+        image.Resize(new MagickGeometry(480, 320) { Greater = true });
+        return new(image.ToByteArray(MagickFormat.Jpeg), [hash]) { Images = [new(fullPreview)] };
     }
 
     // Restrict the decoder to the supported raster formats, even for files with misleading extensions.
@@ -177,5 +240,8 @@ public class MetadataExtractionService
     }
 
     public bool IsVideoFile(string extension) => new[] { ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v" }.Contains(extension.ToLowerInvariant());
-    public bool IsImageFile(string extension) => new[] { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".tif", ".tiff" }.Contains(extension.ToLowerInvariant());
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+        { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".tif", ".tiff" };
+    public static bool IsSupportedImage(string extension) => ImageExtensions.Contains(extension);
+    public bool IsImageFile(string extension) => IsSupportedImage(extension);
 }

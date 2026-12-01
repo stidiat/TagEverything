@@ -47,7 +47,7 @@
                           Style="{StaticResource MaterialDesignScrollViewer}"
                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <ScrollViewer.Resources>
-                    <Style TargetType="ScrollBar" BasedOn="{StaticResource MaterialDesignScrollBarMinimal}"/>
+                    <Style TargetType="ScrollBar" BasedOn="{StaticResource WorkspaceScrollBar}"/>
                 </ScrollViewer.Resources>
                 <TextBlock x:Name="MessageText" TextWrapping="Wrap" FontSize="14"
                            Foreground="#47536A" LineHeight="22"/>

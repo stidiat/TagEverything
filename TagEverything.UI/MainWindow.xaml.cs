@@ -15,6 +15,7 @@ using TagEverything.Core.Services;
 using TagEverything.Core.Models;
 using TagEverything.UI.ViewModels;
 using TagEverything.UI.Views;
+using TagEverything.UI.Controls;
 
 namespace TagEverything.UI
 {
@@ -29,6 +30,11 @@ namespace TagEverything.UI
         private bool _closed;
         private bool _isDragging = false;
         private Point _startPoint;
+        private Point _selectionStartInContent;
+        private bool _selectionStarted;
+        private ScrollViewer? _selectionViewer;
+        private readonly List<(FileRecord File, Rect Bounds)> _selectionItems = new();
+        private readonly DispatcherTimer _selectionScrollTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(40) };
         private bool _updatingFiles;
         private long _viewUpdateVersion;
         private (double X, double Y) _tileOffset;
@@ -51,6 +57,9 @@ namespace TagEverything.UI
                 column.SortDirection = column.SortMemberPath == savedSort ? (_viewModel.SortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending) : null;
             _viewModel.FilesUpdating += OnFilesUpdating;
             _viewModel.FilesUpdated += OnFilesUpdated;
+            Deactivated += (_, _) => EndDrag();
+            _viewModel.PropertyChanged += ViewModel_PropertyChanged;
+            _selectionScrollTimer.Tick += SelectionScrollTimer_Tick;
 
             this.DragEnter += (s, e) => {
                 if (e.Data.GetDataPresent(DataFormats.FileDrop)) DropOverlay.Visibility = Visibility.Visible;
@@ -60,13 +69,25 @@ namespace TagEverything.UI
 
         protected override void OnClosed(EventArgs e)
         {
+            EndDrag();
             _closed = true;
             _importCts?.Cancel();
             try { _viewModel.SaveViewSettings(); } catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("无法保存视图设置：" + ex.Message); }
             _viewModel.Dispose();
             _viewModel.FilesUpdating -= OnFilesUpdating;
             _viewModel.FilesUpdated -= OnFilesUpdated;
+            _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
             base.OnClosed(e);
+        }
+
+        private void Files_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape && _isDragging) { EndDrag(); e.Handled = true; return; }
+            if (e.Key != Key.Space || e.IsRepeat || Keyboard.Modifiers != ModifierKeys.None || _viewModel.SelectedFilesCount != 1) return;
+            var selected = sender is DataGrid grid ? grid.SelectedItem as FileRecord : (sender as ListBox)?.SelectedItem as FileRecord;
+            if (selected == null) return;
+            e.Handled = true;
+            _viewModel.PreviewFileCommand.Execute(selected);
         }
 
         private void ListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -113,6 +134,7 @@ namespace TagEverything.UI
 
         private void OnFilesUpdating(object? sender, FileListUpdateEventArgs e)
         {
+            EndDrag();
             _updatingFiles = true;
             _viewUpdateVersion++;
             var tile = FindScrollViewer(FilesListBox);
@@ -190,77 +212,57 @@ namespace TagEverything.UI
 
         private void MainScrollViewer_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            // Only start dragging if clicking on the background, not on a ListBoxItem, DataGridRow or ScrollBar
-            var isClickingOnItemOrScroll = false;
             var element = e.OriginalSource as DependencyObject;
-            while (element != null)
+            while (element != null && element != MainGrid)
             {
-                if (element is ListBoxItem || element is MaterialDesignThemes.Wpf.Card || element is System.Windows.Controls.DataGridRow || element is System.Windows.Controls.Primitives.ScrollBar)
-                {
-                    isClickingOnItemOrScroll = true;
-                    break;
-                }
-                element = VisualTreeHelper.GetParent(element);
+                if (element is ListBoxItem or MaterialDesignThemes.Wpf.Card or DataGridRow or
+                    System.Windows.Controls.Primitives.ScrollBar or System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.Primitives.TextBoxBase)
+                    return;
+                element = element is Visual ? VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element);
             }
+            if (BeginDragSelection(e.GetPosition(SelectionCanvas))) e.Handled = true;
+        }
 
-            if (!isClickingOnItemOrScroll)
-            {
-                // If we click on an empty space, clear selection
-                foreach (var item in _viewModel.Files)
-                {
-                    item.IsSelected = false;
-                }
+        private Rect GetSelectionBounds()
+        {
+            var bounds = new Rect(0, 0, SelectionCanvas.ActualWidth, SelectionCanvas.ActualHeight);
+            var viewer = FindScrollViewer(_viewModel.IsListView ? FilesDataGrid : FilesListBox);
+            if (viewer?.Template?.FindName("PART_ScrollContentPresenter", viewer) is FrameworkElement viewport)
+                bounds.Intersect(viewport.TransformToVisual(SelectionCanvas).TransformBounds(new Rect(0, 0, viewport.ActualWidth, viewport.ActualHeight)));
+            return bounds;
+        }
 
-                if (_viewModel.IsListView)
-                {
-                    FilesDataGrid.SelectedItems.Clear();
-                }
+        private static Point ClampSelectionPoint(Point point, Rect bounds) => new(
+            Math.Clamp(point.X, bounds.Left, bounds.Right), Math.Clamp(point.Y, bounds.Top, bounds.Bottom));
 
-                _isDragging = true;
-                _startPoint = e.GetPosition(SelectionCanvas);
-                SelectionBox.Width = 0;
-                SelectionBox.Height = 0;
-                Canvas.SetLeft(SelectionBox, _startPoint.X);
-                Canvas.SetTop(SelectionBox, _startPoint.Y);
-                SelectionBox.Visibility = Visibility.Visible;
-                
-                // Need to focus listbox/datagrid to ensure keyboard events or selections work
-                if (_viewModel.IsListView)
-                    FilesDataGrid.Focus();
-                else
-                    FilesListBox.Focus();
-                
-                // Instead of capturing mouse immediately (which steals from scrollbar), we wait until they actually drag
-            }
+        private bool BeginDragSelection(Point point)
+        {
+            EndDrag();
+            var bounds = GetSelectionBounds();
+            if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0 || !bounds.Contains(point)) return false;
+            _selectionViewer = FindScrollViewer(_viewModel.IsListView ? FilesDataGrid : FilesListBox);
+            if (_selectionViewer == null) return false;
+            BuildSelectionItemBounds();
+            FilesListBox.UnselectAll(); FilesDataGrid.UnselectAll();
+            foreach (var file in _viewModel.Files) file.IsSelected = false;
+            _viewModel.SelectedFile = null; _viewModel.SelectedFilesCount = 0;
+            _startPoint = point;
+            _selectionStartInContent = new Point(point.X, point.Y + _selectionViewer.VerticalOffset);
+            _selectionStarted = false;
+            SelectionCanvas.Clip = new RectangleGeometry(bounds);
+            SelectionBox.Width = SelectionBox.Height = 0;
+            SelectionBox.Visibility = Visibility.Collapsed;
+            if (_viewModel.IsListView) FilesDataGrid.Focus(); else FilesListBox.Focus();
+            _isDragging = MainGrid.CaptureMouse();
+            return _isDragging;
         }
 
         private void MainScrollViewer_PreviewMouseMove(object sender, MouseEventArgs e)
         {
             if (_isDragging && e.LeftButton == MouseButtonState.Pressed)
             {
-                var currentPoint = e.GetPosition(SelectionCanvas);
-
-                var x = Math.Min(currentPoint.X, _startPoint.X);
-                var y = Math.Min(currentPoint.Y, _startPoint.Y);
-                var width = Math.Abs(currentPoint.X - _startPoint.X);
-                var height = Math.Abs(currentPoint.Y - _startPoint.Y);
-
-                // Add a small threshold before we consider it a drag to avoid stealing simple clicks on the scrollbar
-                if (width > 5 || height > 5)
-                {
-                    if (!MainGrid.IsMouseCaptured)
-                    {
-                        MainGrid.CaptureMouse();
-                    }
-
-                    Canvas.SetLeft(SelectionBox, x);
-                    Canvas.SetTop(SelectionBox, y);
-                    SelectionBox.Width = width;
-                    SelectionBox.Height = height;
-
-                    // Ensure the listbox updates during drag
-                    UpdateSelection(new Rect(x, y, width, height));
-                }
+                UpdateDragSelection(e.GetPosition(SelectionCanvas));
+                e.Handled = true;
             }
             else if (_isDragging && e.LeftButton == MouseButtonState.Released)
             {
@@ -268,95 +270,174 @@ namespace TagEverything.UI
             }
         }
 
+        private void UpdateDragSelection(Point point)
+        {
+            if (!_isDragging) return;
+            var bounds = GetSelectionBounds();
+            if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0) { EndDrag(); return; }
+            if (!_selectionStarted && Math.Abs(point.X - _startPoint.X) <= 5 && Math.Abs(point.Y - _startPoint.Y) <= 5) return;
+            _selectionStarted = true;
+            var current = ClampSelectionPoint(point, bounds);
+            var offset = _selectionViewer!.VerticalOffset;
+            var contentRect = new Rect(_selectionStartInContent, new Point(current.X, current.Y + offset));
+            var rect = contentRect;
+            rect.Offset(0, -offset);
+            rect.Intersect(bounds);
+            SelectionCanvas.Clip = new RectangleGeometry(bounds);
+            SelectionBox.Visibility = rect.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
+            if (!rect.IsEmpty)
+            {
+                Canvas.SetLeft(SelectionBox, rect.Left); Canvas.SetTop(SelectionBox, rect.Top);
+                SelectionBox.Width = rect.Width; SelectionBox.Height = rect.Height;
+            }
+            UpdateSelection(contentRect);
+            if (GetSelectionScrollDelta(point, bounds) != 0) _selectionScrollTimer.Start();
+            else _selectionScrollTimer.Stop();
+        }
+
+        private double GetSelectionScrollDelta(Point point, Rect bounds)
+        {
+            if (_selectionViewer == null || bounds.IsEmpty || bounds.Height <= 0) return 0;
+            var edge = Math.Min(40, bounds.Height / 4);
+            double delta = 0;
+            if (point.Y < bounds.Top + edge)
+                delta = -Math.Clamp((bounds.Top + edge - point.Y) / edge, .15, 1) * 32;
+            else if (point.Y > bounds.Bottom - edge)
+                delta = Math.Clamp((point.Y - bounds.Bottom + edge) / edge, .15, 1) * 32;
+            else if (point.X < bounds.Left + Math.Min(40, bounds.Width / 4)
+                || point.X > bounds.Right - Math.Min(40, bounds.Width / 4))
+            {
+                // At either side, the upper/lower half scrolls up/down. Keep a neutral band at the center.
+                var distance = point.Y - (bounds.Top + bounds.Height / 2);
+                var neutral = Math.Min(20, bounds.Height / 8);
+                if (Math.Abs(distance) > neutral)
+                    delta = Math.Sign(distance) * Math.Clamp((Math.Abs(distance) - neutral) / (bounds.Height / 2 - neutral), .15, 1) * 32;
+            }
+            if (delta < 0 && _selectionViewer.VerticalOffset <= 0
+                || delta > 0 && _selectionViewer.VerticalOffset >= _selectionViewer.ScrollableHeight) return 0;
+            return delta;
+        }
+
+        private void SelectionScrollTimer_Tick(object? sender, EventArgs e)
+        {
+            if (!_isDragging || !MainGrid.IsMouseCaptured || Mouse.LeftButton != MouseButtonState.Pressed)
+            {
+                EndDrag();
+                return;
+            }
+            ScrollDragSelection(Mouse.GetPosition(SelectionCanvas));
+        }
+
+        private void ScrollDragSelection(Point point)
+        {
+            if (!_isDragging || !_selectionStarted || _selectionViewer == null) return;
+            var bounds = GetSelectionBounds();
+            if (bounds.IsEmpty || bounds.Height <= 0) { EndDrag(); return; }
+            var delta = GetSelectionScrollDelta(point, bounds);
+            if (delta != 0)
+            {
+                _selectionViewer.ScrollToVerticalOffset(_selectionViewer.VerticalOffset + delta);
+                _selectionViewer.UpdateLayout();
+            }
+            UpdateDragSelection(point);
+        }
+
+        private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(MainViewModel.IsListView)) EndDrag();
+        }
+
         private void MainScrollViewer_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
             EndDrag();
         }
 
+        private void MainGrid_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            if (ReferenceEquals(e.OriginalSource, MainGrid)) EndDrag();
+        }
+
+        private void MainGrid_SizeChanged(object sender, SizeChangedEventArgs e) => EndDrag();
+
         private void EndDrag()
         {
+            _selectionScrollTimer.Stop();
+            _selectionItems.Clear();
+            _selectionViewer = null;
+            _selectionStarted = false;
             if (_isDragging)
             {
                 _isDragging = false;
                 SelectionBox.Visibility = Visibility.Collapsed;
-                MainGrid.ReleaseMouseCapture();
+                SelectionBox.Width = SelectionBox.Height = 0;
+                SelectionCanvas.Clip = null;
+                if (MainGrid.IsMouseCaptured) MainGrid.ReleaseMouseCapture();
+            }
+        }
+
+        private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if (child is T match) return match;
+                if (FindVisualChild<T>(child) is T descendant) return descendant;
+            }
+            return null;
+        }
+
+        private void BuildSelectionItemBounds()
+        {
+            // Snapshot every item's content coordinates, including unrealized containers.
+            // This keeps the original anchor stable while scrolling and allows shrinking the selection again.
+            _selectionItems.Clear();
+            var offset = _selectionViewer!.VerticalOffset;
+            if (_viewModel.IsListView)
+            {
+                var row = FindVisualChild<DataGridRow>(FilesDataGrid);
+                if (row == null) return;
+                var index = FilesDataGrid.ItemContainerGenerator.IndexFromContainer(row);
+                var origin = row.TranslatePoint(new Point(), SelectionCanvas);
+                origin.Y += offset - index * FilesDataGrid.RowHeight;
+                for (var i = 0; i < FilesDataGrid.Items.Count; i++)
+                    if (FilesDataGrid.Items[i] is FileRecord file)
+                        _selectionItems.Add((file, new Rect(origin.X, origin.Y + i * FilesDataGrid.RowHeight,
+                            row.ActualWidth, FilesDataGrid.RowHeight)));
+            }
+            else if (FindVisualChild<VirtualizingTilePanel>(FilesListBox) is { } panel)
+            {
+                var margin = FindVisualChild<ListBoxItem>(FilesListBox)?.Margin ?? new Thickness(4);
+                var transform = panel.TransformToVisual(SelectionCanvas);
+                for (var i = 0; i < FilesListBox.Items.Count; i++)
+                {
+                    if (FilesListBox.Items[i] is not FileRecord file) continue;
+                    var slot = panel.GetItemBounds(i);
+                    var item = new Rect(slot.Left + margin.Left, slot.Top + margin.Top,
+                        Math.Max(0, slot.Width - margin.Left - margin.Right), Math.Max(0, slot.Height - margin.Top - margin.Bottom));
+                    var rect = transform.TransformBounds(item);
+                    rect.Offset(0, offset);
+                    _selectionItems.Add((file, rect));
+                }
             }
         }
 
         private void UpdateSelection(Rect rect)
         {
-            if (_viewModel.IsListView)
+            foreach (var (file, itemBounds) in _selectionItems)
             {
-                UpdateDataGridSelection(rect);
-                return;
-            }
-
-            if (FilesListBox.Items.Count == 0) return;
-
-            for (int i = 0; i < FilesListBox.Items.Count; i++)
-            {
-                var item = FilesListBox.ItemContainerGenerator.ContainerFromIndex(i) as ListBoxItem;
-                var dataItem = FilesListBox.Items[i] as FileRecord;
-
-                if (item != null && item.IsLoaded && dataItem != null)
+                var intersection = Rect.Intersect(rect, itemBounds);
+                var selected = !intersection.IsEmpty && intersection.Width > 0 && intersection.Height > 0;
+                if (_viewModel.IsListView)
                 {
-                    try
-                    {
-                        var transform = item.TransformToVisual(SelectionCanvas);
-                        var itemBounds = transform.TransformBounds(new Rect(0, 0, item.ActualWidth, item.ActualHeight));
-
-                        bool intersects = rect.IntersectsWith(itemBounds);
-                        
-                        if (dataItem.IsSelected != intersects)
-                        {
-                            dataItem.IsSelected = intersects;
-                            item.IsSelected = intersects; // 强制同步 ListBoxItem 的视觉状态
-                        }
-                    }
-                    catch (InvalidOperationException)
-                    {
-                    }
+                    if (selected && !FilesDataGrid.SelectedItems.Contains(file)) FilesDataGrid.SelectedItems.Add(file);
+                    else if (!selected && FilesDataGrid.SelectedItems.Contains(file)) FilesDataGrid.SelectedItems.Remove(file);
                 }
-            }
-        }
-
-        private void UpdateDataGridSelection(Rect rect)
-        {
-            if (FilesDataGrid.Items.Count == 0) return;
-
-            for (int i = 0; i < FilesDataGrid.Items.Count; i++)
-            {
-                var row = FilesDataGrid.ItemContainerGenerator.ContainerFromIndex(i) as System.Windows.Controls.DataGridRow;
-                var dataItem = FilesDataGrid.Items[i] as FileRecord;
-
-                if (row != null && row.IsLoaded && dataItem != null)
+                else
                 {
-                    try
-                    {
-                        var transform = row.TransformToVisual(SelectionCanvas);
-                        var itemBounds = transform.TransformBounds(new Rect(0, 0, row.ActualWidth, row.ActualHeight));
-
-                        bool intersects = rect.IntersectsWith(itemBounds);
-                        
-                        if (intersects)
-                        {
-                            if (!FilesDataGrid.SelectedItems.Contains(dataItem))
-                            {
-                                FilesDataGrid.SelectedItems.Add(dataItem);
-                            }
-                        }
-                        else
-                        {
-                            if (FilesDataGrid.SelectedItems.Contains(dataItem))
-                            {
-                                FilesDataGrid.SelectedItems.Remove(dataItem);
-                            }
-                        }
-                    }
-                    catch (InvalidOperationException)
-                    {
-                    }
+                    if (selected && !FilesListBox.SelectedItems.Contains(file)) FilesListBox.SelectedItems.Add(file);
+                    else if (!selected && FilesListBox.SelectedItems.Contains(file)) FilesListBox.SelectedItems.Remove(file);
                 }
+                file.IsSelected = selected;
             }
         }
 

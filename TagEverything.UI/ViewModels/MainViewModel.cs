@@ -18,11 +18,11 @@ using TagEverything.UI.Views;
 
 namespace TagEverything.UI.ViewModels
 {
-    public class TagSummary
+    public partial class TagSummary : ObservableObject
     {
         public int Id { get; set; }
-        public string Name { get; set; } = string.Empty;
-        public int Count { get; set; }
+        [ObservableProperty] private string _name = string.Empty;
+        [ObservableProperty] private int _count;
     }
 
     public sealed class FileListUpdateEventArgs(bool preserveViewState) : EventArgs
@@ -43,7 +43,7 @@ namespace TagEverything.UI.ViewModels
         private CancellationTokenSource? _loadCts;
         private CancellationTokenSource? _refreshCts;
         [ObservableProperty]
-        [NotifyCanExecuteChangedFor(nameof(OpenSettingsCommand), nameof(OpenTagManagerCommand), nameof(OpenRecycleCommand), nameof(RefreshCommand), nameof(DeepRefreshCommand))]
+        [NotifyCanExecuteChangedFor(nameof(OpenSettingsCommand), nameof(OpenTagManagerCommand), nameof(OpenRecycleCommand), nameof(RefreshCommand))]
         private bool _isReconciling;
         [ObservableProperty] private string _scanStatus = string.Empty;
         [ObservableProperty] private double _scanProgress;
@@ -66,7 +66,7 @@ namespace TagEverything.UI.ViewModels
         [ObservableProperty]
         private int _untrackedFilesCount;
         [ObservableProperty]
-        [NotifyCanExecuteChangedFor(nameof(OpenSettingsCommand), nameof(OpenTagManagerCommand), nameof(OpenRecycleCommand), nameof(RefreshCommand), nameof(DeepRefreshCommand))]
+        [NotifyCanExecuteChangedFor(nameof(OpenSettingsCommand), nameof(OpenTagManagerCommand), nameof(OpenRecycleCommand), nameof(RefreshCommand))]
         private bool _isImporting;
         [ObservableProperty]
         private int _failedImportsCount;
@@ -125,7 +125,7 @@ namespace TagEverything.UI.ViewModels
         private int _totalFiles;
 
         [ObservableProperty]
-        [NotifyCanExecuteChangedFor(nameof(PreviousPageCommand), nameof(NextPageCommand), nameof(RefreshCommand), nameof(DeepRefreshCommand))]
+        [NotifyCanExecuteChangedFor(nameof(PreviousPageCommand), nameof(NextPageCommand), nameof(RefreshCommand))]
         private bool _isLoading;
 
         public bool HasFilters => SearchTags.Count > 0 || !string.IsNullOrWhiteSpace(SearchQuery) || _advancedFilters.HasFilters;
@@ -135,20 +135,17 @@ namespace TagEverything.UI.ViewModels
         private bool CanOpenSettings() => !IsImporting && !IsReconciling;
 
         [RelayCommand(CanExecute = nameof(CanRefresh))]
-        private Task RefreshAsync() => ReconcileLibraryAsync(false);
-
-        [RelayCommand(CanExecute = nameof(CanRefresh))]
-        private Task DeepRefreshAsync() => ReconcileLibraryAsync(true);
+        private Task RefreshAsync() => ReconcileLibraryAsync();
 
         [RelayCommand]
         private void CancelScan() => _refreshCts?.Cancel();
 
-        private async Task ReconcileLibraryAsync(bool deep)
+        private async Task ReconcileLibraryAsync()
         {
             IsLoading = true;
             IsReconciling = true;
             ScanProgress = 0;
-            ScanStatus = deep ? "准备深度核对" : "准备检查文件变化";
+            ScanStatus = "准备检查文件变化";
             using var cancellation = new CancellationTokenSource();
             _refreshCts = cancellation;
             try
@@ -159,14 +156,9 @@ namespace TagEverything.UI.ViewModels
                     ScanStatus = p.Total == 0 ? p.Stage : $"{p.Stage} {p.Completed}/{p.Total} · {p.FileName}";
                     ScanProgress = p.Percent;
                 });
-                await _monitorService.ReconcileAsync(deep, progress, cancellation.Token);
+                await _monitorService.ReconcileAsync(false, progress, cancellation.Token);
                 UntrackedFilesCount = _monitorService.UntrackedFiles.Count;
-                if (deep)
-                {
-                    App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ThumbnailStoreService>().ClearCache();
-                    App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ShellPreviewService>().ClearCache();
-                }
-                else App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ShellPreviewService>().RefreshVisible();
+                App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ShellPreviewService>().RefreshVisible();
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { ScanStatus = "已取消核对"; }
             catch (Exception ex) { if (!_disposed) PromptWindow.ShowError(ex.Message, "重新核对库失败"); }
@@ -254,14 +246,8 @@ namespace TagEverything.UI.ViewModels
         {
             App.Current.Dispatcher.Invoke(() =>
             {
-                FilteredAvailableTags.Clear();
-                foreach (var tag in AvailableTags)
-                {
-                    if (!SearchTags.Contains(tag.Name, StringComparer.OrdinalIgnoreCase))
-                    {
-                        FilteredAvailableTags.Add(tag);
-                    }
-                }
+                var selected = SearchTags.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                SynchronizeTags(FilteredAvailableTags, AvailableTags.Where(t => !selected.Contains(t.Name)).ToList());
             });
         }
 
@@ -302,11 +288,7 @@ namespace TagEverything.UI.ViewModels
                 {
                     if (token.IsCancellationRequested || _disposed) return;
                     UpdateAvailableExtensions(extensions);
-                    AvailableTags.Clear();
-                    foreach (var summary in summaries)
-                    {
-                        AvailableTags.Add(new TagSummary { Id = summary.Id, Name = summary.Name, Count = summary.Count });
-                    }
+                    UpdateAvailableTags(root, summaries);
 
                     CurrentPage = page;
                     TotalPages = totalPages;
@@ -401,6 +383,11 @@ namespace TagEverything.UI.ViewModels
                 _loadedView = null;
                 await ClearFiltersAsync();
             }
+            else if (settingsWindow.LibraryUpdated)
+            {
+                UntrackedFilesCount = _monitorService.UntrackedFiles.Count;
+                await LoadFilesAsync();
+            }
         }
 
         [RelayCommand(CanExecute = nameof(CanOpenSettings))]
@@ -413,6 +400,13 @@ namespace TagEverything.UI.ViewModels
                 _monitorService.RequestRefresh();
                 await LoadFilesAsync();
             }
+        }
+
+        [RelayCommand]
+        private void PreviewFile(FileRecord? record)
+        {
+            if (record == null) return;
+            new QuickPreviewWindow(record, App.Settings.Current.LibraryPath) { Owner = Application.Current.MainWindow }.ShowDialog();
         }
 
         [RelayCommand]
