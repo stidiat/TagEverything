@@ -63,7 +63,7 @@ public class CacheAndRefreshTests
             await using (var db = library.Open()) Assert.Equal(record.Hash, (await db.Files.SingleAsync()).Hash);
             await fresh.ReconcileAsync(true, new InlineProgress<LibraryScanProgress>(progress.Add));
             await using (var db = library.Open()) Assert.Equal(await new HashService().CalculateSha256Async(path), (await db.Files.SingleAsync()).Hash);
-            Assert.Contains(progress, p => p.Stage == "深度核对" && p.Total == 1);
+            Assert.Contains(progress, p => p.Stage == "全量生成" && p.Total == 1);
             Assert.Equal(100, progress.Last().Percent);
             using var canceled = new CancellationTokenSource(); canceled.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fresh.ReconcileAsync(true, null, canceled.Token));

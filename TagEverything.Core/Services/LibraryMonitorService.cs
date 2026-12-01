@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using TagEverything.Core.Data;
 using TagEverything.Core.Models;
@@ -244,7 +245,7 @@ public sealed class LibraryMonitorService : IDisposable
             // Even an unchanged large inventory yields between small batches of filesystem checks.
             if (completed > 0 && completed % 32 == 0)
                 await lease.ReadAsync(async () => { await Task.Yield(); return true; });
-            progress?.Report(new(retryPreviews ? "修复预览" : full ? "深度核对" : "检查文件变化", completed++, inventory.Count, record.RelativePath));
+            progress?.Report(new(retryPreviews ? "修复预览" : full ? "全量生成" : "检查文件变化", completed++, inventory.Count, record.RelativePath));
             if (root != _root || _disposed) return;
             var path = availablePaths[record.Id];
             if (path == null)
@@ -283,7 +284,15 @@ public sealed class LibraryMonitorService : IDisposable
                     using var currentFile = WindowsFiles.OpenRead(currentPath);
                     if (currentFile.Length != result.Size || File.GetLastWriteTimeUtc(currentFile.SafeFileHandle) != result.LastWriteTime ||
                         WindowsFiles.Identity(currentFile.SafeFileHandle) != identity) { Write(new(root)); continue; }
-                    await Unchanged(db, record).ExecuteUpdateAsync(s => s
+                    // Compare BLOBs in SQLite so identical regeneration does not rewrite
+                    // previews into the WAL or load them into the inventory snapshot.
+                    await Unchanged(db, record).Where(f =>
+                        f.Size != result.Size || f.Hash != result.FileHash || f.IsMissing || f.FileIdentity != identity ||
+                        f.FileCreationTime != result.CreationTime.ToUniversalTime() ||
+                        f.FileModificationTime != result.LastWriteTime.ToUniversalTime() ||
+                        f.MetadataJson != result.MetadataJson || f.IsVideo != result.IsVideo || f.PHash != result.PHash ||
+                        f.Thumbnail != result.Thumbnail || f.PreviewImagesData != result.PreviewImagesData)
+                        .ExecuteUpdateAsync(s => s
                         .SetProperty(f => f.Size, result.Size).SetProperty(f => f.Hash, result.FileHash)
                         .SetProperty(f => f.IsMissing, false).SetProperty(f => f.FileIdentity, identity)
                         .SetProperty(f => f.FileCreationTime, result.CreationTime.ToUniversalTime())
@@ -323,7 +332,33 @@ public sealed class LibraryMonitorService : IDisposable
             UntrackedFiles = untouched.Concat(filesOnDisk.Where(p => File.Exists(p) && !paths.Contains(Path.GetFullPath(p))))
                 .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
         }
+        if (full || retryPreviews)
+        {
+            progress?.Report(new("整理数据库日志", inventory.Count, inventory.Count));
+            await TryTruncateWalAsync(db, token);
+        }
         progress?.Report(new("核对完成", inventory.Count, inventory.Count));
+    }
+
+    private static async Task TryTruncateWalAsync(LibraryDbContext db, CancellationToken token)
+    {
+        // Pooled connections keep the WAL alive. Automatic checkpoints reuse its
+        // allocation; an explicit TRUNCATE returns the disk space after generation.
+        await db.Database.OpenConnectionAsync(token);
+        try
+        {
+            using var command = db.Database.GetDbConnection().CreateCommand();
+            command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            command.CommandTimeout = 1;
+            // A busy result (1) is normal while another connection holds a read
+            // snapshot. Leave its WAL intact and retry on the next generation.
+            await command.ExecuteScalarAsync(token);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+        {
+            // A concurrent checkpoint/transaction must not fail completed analysis.
+        }
+        finally { await db.Database.CloseConnectionAsync(); }
     }
 
     private static IQueryable<FileRecord> Inventory(LibraryDbContext db) => db.Files.AsNoTracking().Select(f => new FileRecord

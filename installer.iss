@@ -1,5 +1,5 @@
 ﻿#ifndef MyAppVersion
-  #define MyAppVersion "1.2.5"
+  #define MyAppVersion "1.2.6"
 #endif
 
 [Setup]
@@ -127,7 +127,7 @@ begin
     PathLabel.AutoSize := False;
     PathLabel.WordWrap := True;
     PathLabel.SetBounds(ScaleX(16), ScaleY(42), ScaleX(398), ScaleY(44));
-    PathLabel.Caption := '勾选后将删除以下目录及其中所有文件（包括 FFmpeg 缓存）：' + #13#10 + SettingsPath;
+    PathLabel.Caption := '勾选后将删除以下目录及其中所有文件：' + #13#10 + SettingsPath;
 
     ContinueButton := TNewButton.Create(OptionsForm);
     ContinueButton.Parent := OptionsForm;
@@ -158,4 +158,30 @@ begin
     Exit;
   if not DelTree(SettingsPath, True, True, True) then
     MsgBox('部分配置文件无法删除，请手动检查：' + #13#10 + SettingsPath, mbError, MB_OK);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  SourcePath, ExpectedDirectory, Script, Parameters: String;
+  ResultCode: Integer;
+begin
+  { The original setup loader may still hold the downloaded file open at ssDone.
+    A hidden helper retries deletion after a successful installation only. }
+  if CurStep <> ssDone then
+    Exit;
+  SourcePath := ExpandConstant('{srcexe}');
+  ExpectedDirectory := AddBackslash(ExpandConstant('{app}')) + 'Updates';
+  if CompareText(RemoveBackslashUnlessRoot(ExtractFileDir(SourcePath)), ExpectedDirectory) <> 0 then
+    Exit;
+  if CompareText(ExtractFileName(SourcePath), 'TagEverything-V{#MyAppVersion}-Win-x64.exe') <> 0 then
+    Exit;
+  StringChangeEx(SourcePath, '''', '''''', True);
+  Script := '$ErrorActionPreference = ''Stop''; $file = ''' + SourcePath + '''; ' +
+    'for ($i = 0; $i -lt 120; $i++) { ' +
+    'try { [System.IO.File]::Delete($file); break } ' +
+    'catch { Start-Sleep -Milliseconds 500 } }';
+  Parameters := '-NoProfile -NonInteractive -WindowStyle Hidden -Command "& { ' + Script + ' }"';
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Parameters,
+    '', SW_HIDE, ewNoWait, ResultCode) then
+    Log('Unable to schedule downloaded installer cleanup: ' + IntToStr(ResultCode));
 end;

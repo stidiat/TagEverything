@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using TagEverything.Core.Services;
+using TagEverything.UI.Helpers;
 
 namespace TagEverything.UI.Views
 {
@@ -13,6 +14,7 @@ namespace TagEverything.UI.Views
         private bool _switching;
         private CancellationTokenSource? _maintenanceStop;
         private bool _canCancel;
+        public AppUpdateService Updates { get; }
         public bool PathChanged { get; private set; } = false;
         public bool LibraryUpdated { get; private set; }
         private string _videoPreviewImageCountText = "1";
@@ -46,16 +48,47 @@ namespace TagEverything.UI.Views
             }
         }
 
-        public SettingsWindow()
+        public SettingsWindow() : this(App.ServiceProvider.GetRequiredService<AppUpdateService>()) { }
+
+        public SettingsWindow(AppUpdateService updates)
         {
+            Updates = updates;
             _videoPreviewImageCountText = App.Settings.Current.VideoPreviewImageCount.ToString(CultureInfo.InvariantCulture);
             InitializeComponent();
             DataContext = this;
         }
 
+        private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+        {
+            if (_switching || !Updates.CanCheck) return;
+            try
+            {
+                var release = await Updates.CheckAsync();
+                if (!IsVisible) return;
+                if (release == null) PromptWindow.ShowInfo(Updates.Status, "检查更新", this);
+                else if (PromptWindow.Confirm($"存在新版本 {release.DisplayVersion}，是否下载？\n下载完成后将自动运行安装程序。", "检查更新", "确定", this))
+                    await DownloadUpdateAsync();
+            }
+            catch (Exception ex) { if (IsVisible) PromptWindow.ShowError(AppUpdateService.Describe(ex), "检查更新失败", this); }
+        }
+
+        private async void DownloadUpdate_Click(object sender, RoutedEventArgs e) => await DownloadUpdateAsync();
+        private void CancelUpdate_Click(object sender, RoutedEventArgs e) => Updates.CancelDownload();
+
+        private async Task DownloadUpdateAsync()
+        {
+            if (_switching || !Updates.CanDownload || !IsVideoPreviewCountValid) return;
+            try
+            {
+                App.Settings.Save();
+                await Updates.DownloadAsync();
+            }
+            catch (Exception ex) { if (IsVisible) PromptWindow.ShowError(AppUpdateService.Describe(ex), "更新失败", this); }
+        }
+
         private async void ChangePath_Click(object sender, RoutedEventArgs e)
         {
-            if (_switching || !IsVideoPreviewCountValid) return;
+            if (_switching || Updates.IsDownloading || !IsVideoPreviewCountValid) return;
             var dialog = new Ookii.Dialogs.Wpf.VistaFolderBrowserDialog
             {
                 Description = "选择新的库文件夹",
@@ -69,7 +102,7 @@ namespace TagEverything.UI.Views
 
         private async Task SwitchLibraryAsync(string destination)
         {
-            if (_switching || !IsVideoPreviewCountValid) return;
+            if (_switching || Updates.IsDownloading || !IsVideoPreviewCountValid) return;
             _switching = true;
             SettingsBody.IsEnabled = false;
             try
@@ -118,7 +151,7 @@ namespace TagEverything.UI.Views
             {
                 if (repairPreviews) await monitor.RetryFailedPreviewsAsync(scanProgress, token);
                 else await monitor.ReconcileAsync(true, scanProgress, token);
-                return repairPreviews ? filesToCheck == 0 ? "没有需要修复的预览" : "预览修复完成。" : "深度核对完成。";
+                return repairPreviews ? filesToCheck == 0 ? "没有需要修复的预览" : "预览修复完成。" : "全量生成完成。";
             }
             finally
             {
@@ -127,7 +160,7 @@ namespace TagEverything.UI.Views
                 App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ThumbnailStoreService>().ClearCache();
                 App.ServiceProvider.GetRequiredService<TagEverything.UI.Helpers.ShellPreviewService>().ClearCache();
             }
-        }, repairPreviews ? "修复预览失败" : "深度核对失败");
+        }, repairPreviews ? "修复预览失败" : "全量生成失败");
 
         private async void Backup_Click(object sender, RoutedEventArgs e)
         {
@@ -145,7 +178,7 @@ namespace TagEverything.UI.Views
 
         private async void RestoreBackup_Click(object sender, RoutedEventArgs e)
         {
-            if (_switching) return;
+            if (_switching || Updates.IsDownloading) return;
             var dialog = new Microsoft.Win32.OpenFileDialog { Title = "选择库备份", Filter = "TagEverything 备份|*.tagbackup" };
             if (dialog.ShowDialog(this) != true) return;
             await RestoreBackupAsync(dialog.FileName);
@@ -153,7 +186,7 @@ namespace TagEverything.UI.Views
 
         private async Task RestoreBackupAsync(string archivePath)
         {
-            if (_switching) return;
+            if (_switching || Updates.IsDownloading) return;
             BackupRestorePreview preview;
             using var previewStop = new CancellationTokenSource();
             var previewProgress = BeginMaintenance(previewStop);
@@ -218,7 +251,7 @@ namespace TagEverything.UI.Views
 
         private async Task RunOperationAsync(Func<CancellationToken, IProgress<BackupProgress>, Task<string>> action, string errorTitle)
         {
-            if (_switching || !IsVideoPreviewCountValid) return;
+            if (_switching || Updates.IsDownloading || !IsVideoPreviewCountValid) return;
             using var stop = new CancellationTokenSource();
             var progress = BeginMaintenance(stop);
             try { MaintenanceStatus.Text = await action(stop.Token, progress); }

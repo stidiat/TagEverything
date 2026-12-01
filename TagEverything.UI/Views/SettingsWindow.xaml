@@ -21,7 +21,30 @@
 
         <ScrollViewer x:Name="SettingsScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel x:Name="SettingsBody" Margin="0,0,24,0">
-            <TextBlock Text="库文件夹路径" FontWeight="Bold" Margin="0,0,0,8"/>
+            <TextBlock Text="应用更新" FontWeight="Bold" Margin="0,0,0,8"/>
+            <TextBlock Text="{Binding Updates.CurrentVersion, StringFormat=当前版本 {0}}" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,12"/>
+            <WrapPanel>
+                <Button x:Name="CheckUpdateButton" Content="检查更新" Click="CheckUpdate_Click" Style="{StaticResource QuietButton}"
+                        IsEnabled="{Binding Updates.CanCheck}" Margin="0,0,12,8"/>
+                <TextBlock x:Name="UpdateNotice" Text="{Binding Updates.UpdateNotice}" VerticalAlignment="Center" Margin="0,0,12,8" TextWrapping="Wrap"/>
+                <Button x:Name="DownloadUpdateButton" Content="下载更新" Click="DownloadUpdate_Click"
+                        IsEnabled="{Binding Updates.CanDownload}" Margin="0,0,0,8">
+                    <Button.Style><Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers><DataTrigger Binding="{Binding Updates.HasUpdate}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                    </Style></Button.Style>
+                </Button>
+            </WrapPanel>
+            <TextBlock x:Name="UpdateStatus" Text="{Binding Updates.Status}" Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap"/>
+            <StackPanel Margin="0,8,0,0">
+                <StackPanel.Style><Style TargetType="StackPanel">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers><DataTrigger Binding="{Binding Updates.IsDownloading}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                </Style></StackPanel.Style>
+                <ProgressBar Value="{Binding Updates.DownloadPercent, Mode=OneWay}" Minimum="0" Maximum="100" Height="5"/>
+                <Button Content="取消下载" Click="CancelUpdate_Click" Style="{StaticResource QuietButton}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+            </StackPanel>
+            <TextBlock Text="库文件夹路径" FontWeight="Bold" Margin="0,24,0,8"/>
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -43,14 +66,14 @@
             <TextBox x:Name="VideoPreviewCountInput" Text="{Binding VideoPreviewImageCountText, UpdateSourceTrigger=PropertyChanged}"
                      HorizontalAlignment="Left" Width="112" AutomationProperties.Name="视频预览图数量"/>
             <TextBlock Text="{Binding VideoPreviewCountError}" Foreground="{StaticResource DangerBrush}" FontSize="12" TextWrapping="Wrap"/>
-            <TextBlock Text="默认 1，只能填写正整数。预览图按视频时长均匀取样，文件列表显示第一张。修改后用于新生成的预览；已有视频可通过深度核对重新生成。"
+            <TextBlock Text="默认 1，只能填写正整数。预览图按视频时长均匀取样，文件列表显示第一张。修改后用于新生成的预览；已有视频可通过全量生成重新生成。"
                        Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <TextBlock Text="文件库维护" FontWeight="SemiBold" Margin="0,24,0,12"/>
             <Grid Margin="0,0,0,16">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <TextBlock Text="全面检查文件库，重新生成文件信息、缩略图和画面特征。文件较多时耗时较长。"
                            Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,20,0"/>
-                <Button x:Name="DeepCheckButton" Grid.Column="1" Content="深度核对" Click="DeepCheck_Click"
+                <Button x:Name="DeepCheckButton" Grid.Column="1" Content="全量生成" Click="DeepCheck_Click"
                         Style="{StaticResource QuietButton}" MinWidth="112" IsEnabled="{Binding IsVideoPreviewCountValid}"/>
             </Grid>
             <Grid>

@@ -21,7 +21,7 @@ using TagEverything.UI.Views;
 using Xabe.FFmpeg;
 using ImageMagick;
 
-internal static class Program
+internal static partial class Program
 {
     private static Exception? _unexpectedPrompt;
     [STAThread]
@@ -109,6 +109,7 @@ internal static class Program
                     "Preview worker refuses arbitrary output destinations");
             }
             services.AddSingleton(settings);
+            services.AddSingleton<AppUpdateService>();
             services.AddDbContext<LibraryDbContext>((sp, o) => o.UseSqlite(LibraryDbContext.CreateConnectionString(
                 sp.GetRequiredService<SettingsService>().Current.LibraryPath)), ServiceLifetime.Transient);
             services.AddSingleton<HashService>();
@@ -134,6 +135,12 @@ internal static class Program
             main.Width = 1100; main.Height = 700; main.Show();
             var vm = (MainViewModel)main.DataContext;
             PumpUntil(() => !vm.IsLoading && vm.TotalFiles == 205);
+            if (args.Contains("--updates-only"))
+            {
+                CheckApplicationUpdates(main);
+                main.Close();
+                return 0;
+            }
             if (args.Contains("--selection-only"))
             {
                 CheckTileCentering(main, vm);
@@ -173,6 +180,7 @@ internal static class Program
             Require(vm.FilterError.Length > 0 && vm.TotalFiles == 205, "Invalid size preserves current query results");
             vm.ClearFiltersCommand.Execute(null); PumpUntil(() => !vm.IsLoading && !vm.HasFilters && vm.FilterError.Length == 0);
             ((Expander)main.FindName("AdvancedFilters")).IsExpanded = false;
+            CheckApplicationUpdates(main);
             CheckSettingsLibraryMaintenance(main, vm, root);
             CheckQuickPreview(main, vm, root);
             CheckDuplicatePreviews(main, vm, root);
@@ -1132,7 +1140,7 @@ internal static class Program
 
     private static void CheckSettingsLibraryMaintenance(MainWindow main, MainViewModel vm, string root)
     {
-        Require(Descendants<Button>(main).All(b => !Equals(b.Content, "深度核对") && !Equals(b.Content, "重试失败预览") && !Equals(b.Content, "修复预览")),
+        Require(Descendants<Button>(main).All(b => !Equals(b.Content, "全量生成") && !Equals(b.Content, "重试失败预览") && !Equals(b.Content, "修复预览")),
             "Library maintenance actions appear only in settings");
         var window = new SettingsWindow { Owner = main };
         window.Show();
@@ -1144,7 +1152,7 @@ internal static class Program
         var status = (TextBlock)window.FindName("MaintenanceStatus");
         try
         {
-            Require(Equals(deep.Content, "深度核对") && Equals(repair.Content, "修复预览"), "Settings use clear library maintenance labels");
+            Require(Equals(deep.Content, "全量生成") && Equals(repair.Content, "修复预览"), "Settings use clear library maintenance labels");
             var countInput = (TextBox)window.FindName("VideoPreviewCountInput");
             Require(countInput.Text == "1", "Video preview count defaults to one");
             foreach (var invalid in new[] { "0", "-1", "1.5", "abc", "", "2147483648" })
@@ -1188,7 +1196,7 @@ internal static class Program
             Require(!progress.IsVisible && !cancel.IsVisible, "No previews to repair displays an idle result in the settings status area");
             Capture(window, "settings-no-previews-to-repair");
             deep.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            PumpUntil(() => body.IsEnabled && status.Text == "深度核对完成。");
+            PumpUntil(() => body.IsEnabled && status.Text == "全量生成完成。");
             using (var db = new LibraryDbContext(root))
                 Require(!db.Files.Single(f => f.Id == 2).MetadataJson.Contains("healthy-sentinel") && db.Files.Count() == 205,
                     "Deep check also reanalyzes healthy files without changing the catalog size");

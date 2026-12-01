@@ -42,6 +42,7 @@ namespace TagEverything.UI
         private async void OnStartup(object sender, StartupEventArgs e)
         {
             if (e.Args.FirstOrDefault() == "--shell-preview") { Shutdown(ShellPreviewService.RunWorker(e.Args)); return; }
+            if (e.Args.FirstOrDefault() == "--update-worker") { Shutdown(UpdateInstaller.RunWorker(e.Args)); return; }
             var nativeDirectory = Path.Combine(AppContext.BaseDirectory, "bin");
             if (File.Exists(Path.Combine(nativeDirectory, "Magick.Native-Q8-x64.dll")))
                 ImageMagick.MagickNET.SetNativeLibraryDirectory(nativeDirectory);
@@ -103,11 +104,13 @@ namespace TagEverything.UI
             MainWindow = ServiceProvider.GetRequiredService<MainWindow>();
             MainWindow.Show();
             ShutdownMode = ShutdownMode.OnLastWindowClose;
+            _ = ServiceProvider.GetRequiredService<AppUpdateService>().CheckSilentlyAsync();
         }
 
         private void ConfigureServices(IServiceCollection services)
         {
             services.AddSingleton(Settings);
+            services.AddSingleton<AppUpdateService>();
             
             services.AddDbContext<LibraryDbContext>((sp, options) => {
                 var settings = sp.GetRequiredService<SettingsService>();

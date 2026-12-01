@@ -32,7 +32,7 @@ internal partial class PromptWindow : Window
         ActionButton.IsDefault = !confirmation;
         if (confirmation)
         {
-            ActionButton.Style = (Style)FindResource("DangerButton");
+            ActionButton.Style = (Style)FindResource(tone == Tone.Delete ? "DangerButton" : "PrimaryButton");
             ActionButton.Content = confirmLabel;
         }
     }
@@ -48,6 +48,9 @@ internal partial class PromptWindow : Window
 
     public static bool ConfirmDelete(string message, string title, string confirmLabel) =>
         ShowPrompt(message, title, Tone.Delete, confirmLabel: confirmLabel);
+
+    public static bool Confirm(string message, string title, string confirmLabel, Window? owner = null) =>
+        ShowPrompt(message, title, Tone.Information, owner, confirmLabel);
 
     private static bool ShowPrompt(string message, string title, Tone tone, Window? owner = null, string? confirmLabel = null)
     {
