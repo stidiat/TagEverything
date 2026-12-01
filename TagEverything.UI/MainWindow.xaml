@@ -17,6 +17,35 @@
         <converters:InverseBooleanToVisibilityConverter x:Key="InverseBooleanToVisibilityConverter" />
         <converters:FileSizeConverter x:Key="FileSizeConverter" />
         <converters:LibraryFilePathConverter x:Key="LibraryFilePathConverter" />
+        <Style x:Key="FilterLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+        <Style x:Key="FilterTextBox" TargetType="TextBox" BasedOn="{StaticResource MaterialDesignOutlinedTextBox}">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Padding" Value="12,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="materialDesign:TextFieldAssist.TextFieldCornerRadius" Value="8"/>
+        </Style>
+        <Style x:Key="FilterComboBox" TargetType="ComboBox" BasedOn="{StaticResource MaterialDesignOutlinedComboBox}">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Padding" Value="12,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="materialDesign:TextFieldAssist.TextFieldCornerRadius" Value="8"/>
+        </Style>
+        <Style x:Key="FilterDatePicker" TargetType="DatePicker" BasedOn="{StaticResource MaterialDesignOutlinedDatePicker}">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="materialDesign:TextFieldAssist.TextFieldCornerRadius" Value="8"/>
+        </Style>
     </Window.Resources>
     <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="218"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -125,17 +154,81 @@
                         </Popup>
                     </Grid>
                 </Border>
-                <Expander x:Name="AdvancedFilters" Grid.Row="2" Grid.ColumnSpan="2" Header="更多筛选" Margin="0,12,0,0">
-                    <StackPanel Margin="0,8,0,0">
+                <Expander x:Name="AdvancedFilters" Grid.Row="2" Grid.ColumnSpan="2" Header="更多筛选" Margin="0,12,0,0"
+                          Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch">
+                    <Expander.Template>
+                        <ControlTemplate TargetType="Expander">
+                            <Border x:Name="FilterSurface" CornerRadius="12" Background="{TemplateBinding Background}">
+                                <StackPanel>
+                                    <ToggleButton Style="{x:Null}" FocusVisualStyle="{x:Null}" HorizontalAlignment="Stretch"
+                                                  IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                                  Foreground="{StaticResource AccentBrush}" HorizontalContentAlignment="Stretch"
+                                                  AutomationProperties.Name="更多筛选">
+                                        <ToggleButton.Template>
+                                            <ControlTemplate TargetType="ToggleButton">
+                                                <Border x:Name="HeaderSurface" Background="Transparent" CornerRadius="10" Padding="14,10" BorderThickness="1" BorderBrush="Transparent">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                        <materialDesign:PackIcon Kind="FilterVariant" Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Header, RelativeSource={RelativeSource AncestorType=Expander}}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                        <materialDesign:PackIcon x:Name="FilterChevron" Grid.Column="2" Kind="ChevronDown" Width="18" Height="18" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="FilterChevron" Property="Kind" Value="ChevronUp"/></Trigger>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="HeaderSurface" Property="Background" Value="#EFF0F2"/></Trigger>
+                                                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="HeaderSurface" Property="BorderBrush" Value="{StaticResource AccentBrush}"/></Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </ToggleButton.Template>
+                                    </ToggleButton>
+                                    <ContentPresenter x:Name="FilterContent" Visibility="Collapsed" Margin="16,6,16,16" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                                </StackPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsExpanded" Value="True">
+                                    <Setter TargetName="FilterContent" Property="Visibility" Value="Visible"/>
+                                    <Setter TargetName="FilterSurface" Property="Background" Value="#F7F7F8"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Expander.Template>
+                    <StackPanel>
                         <WrapPanel>
-                            <StackPanel Margin="0,0,12,8"><TextBlock Text="文件类型"/><ComboBox IsEditable="True" Width="110" Text="{Binding ExtensionFilter, UpdateSourceTrigger=PropertyChanged}"><ComboBoxItem Content="全部类型"/><ComboBoxItem Content="无扩展名"/><ComboBoxItem Content="JPG"/><ComboBoxItem Content="PNG"/><ComboBoxItem Content="MP4"/><ComboBoxItem Content="PDF"/><ComboBoxItem Content="TXT"/></ComboBox></StackPanel>
-                            <StackPanel Margin="0,0,12,8"><TextBlock Text="最小大小 (MB)"/><TextBox Width="90" Text="{Binding MinimumSizeMb, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
-                            <StackPanel Margin="0,0,12,8"><TextBlock Text="最大大小 (MB)"/><TextBox Width="90" Text="{Binding MaximumSizeMb, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
-                            <StackPanel Margin="0,0,12,8"><TextBlock Text="创建日期从"/><DatePicker Width="135" SelectedDate="{Binding CreatedFrom}"/></StackPanel>
-                            <StackPanel Margin="0,0,12,8"><TextBlock Text="创建日期至"/><DatePicker Width="135" SelectedDate="{Binding CreatedThrough}"/></StackPanel>
-                            <Button Content="应用筛选" Command="{Binding ApplyAdvancedFiltersCommand}" Style="{StaticResource QuietButton}" VerticalAlignment="Bottom" Margin="0,0,0,8"/>
+                            <StackPanel Width="140" Margin="0,0,12,12">
+                                <TextBlock Text="文件类型" Style="{StaticResource FilterLabel}"/>
+                                <ComboBox x:Name="ExtensionFilterBox" IsEditable="True" Style="{StaticResource FilterComboBox}" AutomationProperties.Name="文件类型"
+                                          ItemsSource="{Binding AvailableExtensions}" Text="{Binding ExtensionFilter, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+                            <StackPanel Width="110" Margin="0,0,12,12">
+                                <TextBlock Text="最小大小 (MB)" Style="{StaticResource FilterLabel}"/>
+                                <TextBox Style="{StaticResource FilterTextBox}" AutomationProperties.Name="最小大小 (MB)" Text="{Binding MinimumSizeMb, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+                            <StackPanel Width="110" Margin="0,0,12,12">
+                                <TextBlock Text="最大大小 (MB)" Style="{StaticResource FilterLabel}"/>
+                                <TextBox Style="{StaticResource FilterTextBox}" AutomationProperties.Name="最大大小 (MB)" Text="{Binding MaximumSizeMb, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+                            <StackPanel Width="150" Margin="0,0,12,12">
+                                <TextBlock Text="创建日期从" Style="{StaticResource FilterLabel}"/>
+                                <Border Background="White" CornerRadius="8">
+                                    <DatePicker Style="{StaticResource FilterDatePicker}" AutomationProperties.Name="创建日期从" SelectedDate="{Binding CreatedFrom}"/>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel Width="150" Margin="0,0,0,12">
+                                <TextBlock Text="创建日期至" Style="{StaticResource FilterLabel}"/>
+                                <Border Background="White" CornerRadius="8">
+                                    <DatePicker Style="{StaticResource FilterDatePicker}" AutomationProperties.Name="创建日期至" SelectedDate="{Binding CreatedThrough}"/>
+                                </Border>
+                            </StackPanel>
                         </WrapPanel>
-                        <TextBlock Text="{Binding FilterError}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap"/>
+                        <Grid Margin="0,2,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock Text="可组合多个条件，留空则不限。" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                                <TextBlock Text="{Binding FilterError}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="应用筛选" Command="{Binding ApplyAdvancedFiltersCommand}" Style="{StaticResource QuietButton}"/>
+                        </Grid>
                     </StackPanel>
                 </Expander>
 
@@ -179,10 +272,14 @@
                         <Button Content="取消核对" Command="{Binding CancelScanCommand}" Style="{StaticResource QuietButton}"/>
                     </StackPanel>
                     <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,0,0,12"/>
-                    <Button Command="{Binding OpenRecycleCommand}" Content="回收区 · 30 天" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0"/>
-                    <Button Command="{Binding OpenTagManagerCommand}" Content="标签管理" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0"/>
+                    <Button Command="{Binding OpenRecycleCommand}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0">
+                        <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="DeleteOutline" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="回收站"/></StackPanel>
+                    </Button>
+                    <Button Command="{Binding OpenTagManagerCommand}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0">
+                        <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="TagMultipleOutline" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="标签管理"/></StackPanel>
+                    </Button>
                     <Button Command="{Binding OpenSettingsCommand}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0">
-                        <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Cog" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="库设置"/></StackPanel>
+                        <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Cog" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="设置"/></StackPanel>
                     </Button>
                     <TextBlock Text="本地收藏，随时可用" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="12,12,0,0"/>
                 </StackPanel>
@@ -373,70 +470,8 @@
                               Visibility="{Binding IsListView, Converter={StaticResource BooleanToVisibilityConverter}}"
                               SelectionMode="Extended" SelectionUnit="FullRow"
                               SelectionChanged="DataGrid_SelectionChanged" Sorting="DataGrid_Sorting"
-                              HeadersVisibility="Column" Background="White" BorderThickness="0" RowHeight="52" ColumnHeaderHeight="44" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{StaticResource LineBrush}" AlternatingRowBackground="#FAFBFE" CanUserAddRows="False"
+                              HeadersVisibility="Column" Background="White" BorderThickness="0" RowHeight="52" ColumnHeaderHeight="44" ColumnHeaderStyle="{StaticResource SortableColumnHeader}" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{StaticResource LineBrush}" AlternatingRowBackground="#FAFBFE" CanUserAddRows="False"
                               EnableRowVirtualization="True" EnableColumnVirtualization="True" x:Name="FilesDataGrid" Tag="{Binding}">
-                        <DataGrid.ColumnHeaderStyle>
-                            <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource MaterialDesignDataGridColumnHeader}">
-                                <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
-                                <Setter Property="BorderThickness" Value="0,0,1,1"/>
-                                <Setter Property="SnapsToDevicePixels" Value="True"/>
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="DataGridColumnHeader">
-                                            <Grid Background="Transparent">
-                                                <Border Background="{TemplateBinding Background}"
-                                                        BorderBrush="{TemplateBinding BorderBrush}"
-                                                        BorderThickness="{TemplateBinding BorderThickness}">
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*"/>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <ContentPresenter Margin="{TemplateBinding Padding}"
-                                                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                                                          RecognizesAccessKey="True" SnapsToDevicePixels="True">
-                                                            <ContentPresenter.Resources>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Setter Property="TextTrimming" Value="WordEllipsis"/>
-                                                                    <Setter Property="materialDesign:TextBlockAssist.AutoToolTip" Value="True"/>
-                                                                </Style>
-                                                            </ContentPresenter.Resources>
-                                                        </ContentPresenter>
-                                                        <materialDesign:ListSortDirectionIndicator x:Name="SortDirectionIndicator"
-                                                            Grid.Column="1" Width="14" Height="14" Margin="0,0,8,0"
-                                                            VerticalAlignment="Center" IsTabStop="False"
-                                                            Foreground="{StaticResource MutedBrush}"
-                                                            ListSortDirection="{TemplateBinding SortDirection}" Visibility="Collapsed"/>
-                                                    </Grid>
-                                                </Border>
-                                                <Thumb x:Name="PART_LeftHeaderGripper" HorizontalAlignment="Left"
-                                                       Style="{StaticResource MaterialDesignGridColumnHeaderGripper}"/>
-                                                <Thumb x:Name="PART_RightHeaderGripper" HorizontalAlignment="Right"
-                                                       Style="{StaticResource MaterialDesignGridColumnHeaderGripper}"/>
-                                            </Grid>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
-                                                </Trigger>
-                                                <Trigger Property="SortDirection" Value="Ascending">
-                                                    <Setter TargetName="SortDirectionIndicator" Property="Visibility" Value="Visible"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
-                                                </Trigger>
-                                                <Trigger Property="SortDirection" Value="Descending">
-                                                    <Setter TargetName="SortDirectionIndicator" Property="Visibility" Value="Visible"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                                <Style.Triggers>
-                                    <Trigger Property="Content" Value="{x:Null}">
-                                        <Setter Property="BorderThickness" Value="0,0,0,1"/>
-                                    </Trigger>
-                                </Style.Triggers>
-                            </Style>
-                        </DataGrid.ColumnHeaderStyle>
                         <DataGrid.InputBindings>
                             <MouseBinding Gesture="LeftDoubleClick" Command="{Binding OpenFileCommand}" CommandParameter="{Binding SelectedItem, ElementName=FilesDataGrid}" />
                         </DataGrid.InputBindings>

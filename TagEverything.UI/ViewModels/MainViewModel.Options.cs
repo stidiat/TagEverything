@@ -10,12 +10,26 @@ namespace TagEverything.UI.ViewModels;
 public partial class MainViewModel
 {
     private FileSearchOptions _advancedFilters = new();
+    private IReadOnlyList<string>? _extensionSnapshot;
+    [ObservableProperty] private IReadOnlyList<string> _availableExtensions = new[] { "全部类型" };
     [ObservableProperty] private string _extensionFilter = "全部类型";
     [ObservableProperty] private string _minimumSizeMb = "";
     [ObservableProperty] private string _maximumSizeMb = "";
     [ObservableProperty] private DateTime? _createdFrom;
     [ObservableProperty] private DateTime? _createdThrough;
     [ObservableProperty] private string _filterError = "";
+
+    private void UpdateAvailableExtensions(IReadOnlyList<string> extensions)
+    {
+        if (ReferenceEquals(_extensionSnapshot, extensions)) return;
+        _extensionSnapshot = extensions;
+        // Replacing ItemsSource can change an editable ComboBox's text; preserve the user's filter.
+        var currentFilter = ExtensionFilter;
+        AvailableExtensions = new[] { "全部类型" }
+            .Concat(extensions.Select(e => e.Length == 0 ? "无扩展名" : e)).ToArray();
+        ExtensionFilter = currentFilter;
+    }
+
     [RelayCommand]
     private async Task ApplyAdvancedFiltersAsync()
     {

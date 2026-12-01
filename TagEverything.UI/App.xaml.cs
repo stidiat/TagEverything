@@ -119,6 +119,7 @@ namespace TagEverything.UI
             services.AddSingleton<LibrarySwitchService>();
             services.AddSingleton<TagService>();
             services.AddSingleton<TagSummaryService>();
+            services.AddSingleton<FileExtensionSummaryService>();
             services.AddSingleton<ImportAnalysisService>();
             services.AddSingleton<ImportQueueService>();
             services.AddSingleton<SimilarityFeedbackService>();

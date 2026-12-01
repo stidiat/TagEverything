@@ -11,6 +11,14 @@ public sealed record RecycledBatch(string Id, DateTime DeletedAtUtc, int Count, 
     public string Description => $"{DeletedAtUtc.ToLocalTime():g} · {Count} 个文件 · {Names}";
 }
 public sealed record RecyclePage(IReadOnlyList<RecycledBatch> Batches, int Page, int TotalPages, int TotalBatches);
+public sealed record RecycledFile(string BatchId, int RecordId, string OriginalName, string RelativePath,
+    long Size, DateTime DeletedAtUtc, bool IsMissing)
+{
+    public DateTime DeletedAt => DeletedAtUtc.ToLocalTime();
+    public DateTime ExpiresAt => DeletedAtUtc.AddDays(30).ToLocalTime();
+}
+public sealed record RecycledFilePage(IReadOnlyList<RecycledFile> Files, int Page, int TotalPages, int TotalFiles);
+public enum RecycleSortField { Name, OriginalPath, Size, DeletedAt, ExpiresAt }
 
 public sealed partial class LibraryOperationsService
 {
@@ -29,12 +37,56 @@ public sealed partial class LibraryOperationsService
         return new(batches.Skip((page - 1) * pageSize).Take(pageSize).ToList(), page, pages, batches.Count);
     }
 
-    public async Task RestoreDeletedAsync(string root, string id, CancellationToken token = default)
+    public async Task<RecycledFilePage> ListDeletedFilesPageAsync(string root, int requestedPage = 1, int pageSize = 50, CancellationToken token = default,
+        RecycleSortField sortBy = RecycleSortField.DeletedAt, bool descending = true)
+    {
+        using var lease = await LibraryWriteLock.AcquireAsync(root, token);
+        var files = (await ReadRecycleSummariesAsync(root, token, includeEntries: true))
+            .SelectMany(s => s.Entries!);
+        var ordered = (sortBy, descending) switch
+        {
+            (RecycleSortField.Name, false) => files.OrderBy(f => f.OriginalName, StringComparer.OrdinalIgnoreCase),
+            (RecycleSortField.Name, true) => files.OrderByDescending(f => f.OriginalName, StringComparer.OrdinalIgnoreCase),
+            (RecycleSortField.OriginalPath, false) => files.OrderBy(f => f.RelativePath, StringComparer.OrdinalIgnoreCase),
+            (RecycleSortField.OriginalPath, true) => files.OrderByDescending(f => f.RelativePath, StringComparer.OrdinalIgnoreCase),
+            (RecycleSortField.Size, false) => files.OrderBy(f => f.Size),
+            (RecycleSortField.Size, true) => files.OrderByDescending(f => f.Size),
+            // Expiration is a fixed 30 days after deletion, so both time columns share the same order.
+            (_, false) => files.OrderBy(f => f.DeletedAtUtc),
+            _ => files.OrderByDescending(f => f.DeletedAtUtc)
+        };
+        var sorted = ordered.ThenBy(f => f.BatchId, StringComparer.Ordinal).ThenBy(f => f.RecordId).ToList();
+        pageSize = Math.Clamp(pageSize, 1, 200);
+        var pages = Math.Max(1, (int)Math.Ceiling(sorted.Count / (double)pageSize));
+        var page = Math.Clamp(requestedPage, 1, pages);
+        return new(sorted.Skip((page - 1) * pageSize).Take(pageSize).ToList(), page, pages, sorted.Count);
+    }
+
+    public Task RestoreDeletedAsync(string root, string id, CancellationToken token = default) =>
+        RestoreDeletedCoreAsync(root, id, null, token);
+
+    public Task RestoreDeletedFilesAsync(string root, string id, IReadOnlyCollection<int> recordIds, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(recordIds);
+        return recordIds.Count == 0 ? Task.CompletedTask : RestoreDeletedCoreAsync(root, id, recordIds, token);
+    }
+
+    private async Task RestoreDeletedCoreAsync(string root, string id, IReadOnlyCollection<int>? recordIds, CancellationToken token)
     {
         using var lease = await LibraryWriteLock.AcquireAsync(root, token);
         EnsureNoPendingJournal(root);
         var operation = await ReadRecycledOperationAsync(root, id, token);
-        if (operation.DeletedAtUtc < DateTime.UtcNow.AddDays(-30)) throw new IOException("此批文件已超过 30 天保留期。");
+        if (operation.DeletedAtUtc < DateTime.UtcNow.AddDays(-30)) throw new IOException("文件已超过 30 天保留期。");
+        var selectedIds = recordIds?.ToHashSet() ?? operation.Records!.Select(r => r.File.Id).ToHashSet();
+        if (selectedIds.Any(id => id <= 0) || selectedIds.Count != operation.Records!.Count(r => selectedIds.Contains(r.File.Id)))
+            throw new IOException("所选文件已恢复或回收记录已变化，请刷新后重试。");
+        operation = operation with
+        {
+            Files = operation.Files.Where(f => selectedIds.Contains(f.RecordId)).ToList(),
+            Records = operation.Records!.Where(r => selectedIds.Contains(r.File.Id)).ToList()
+        };
+        // Keep original recycle IDs in the journal even when restoring to newly allocated database IDs.
+        operation = operation with { RestoredRecordIds = operation.Records.Select(r => r.File.Id).ToList() };
         await using var db = _contextFactory(root);
         var ids = operation.Records!.Select(r => r.File.Id).ToList();
         var paths = operation.Records!.Select(r => r.File.RelativePath).ToList();
@@ -129,6 +181,41 @@ public sealed partial class LibraryOperationsService
         return work;
     }
 
+    private static async Task CompleteRestoreAsync(string root, LibraryOperation operation, CancellationToken token)
+    {
+        var path = RecyclePath(root, operation.RecycleId!);
+        // Old restore journals represent an entire batch.
+        if (operation.RestoredRecordIds == null || !File.Exists(path))
+        {
+            File.Delete(path);
+            DeleteRecycleSummary(root, operation.RecycleId!);
+            return;
+        }
+        var original = await ReadRecycledOperationAsync(root, operation.RecycleId!, token);
+        var restoredIds = operation.RestoredRecordIds.ToHashSet();
+        for (var i = 0; i < operation.RestoredRecordIds.Count; i++)
+        {
+            var previous = original.Records!.SingleOrDefault(r => r.File.Id == operation.RestoredRecordIds[i]);
+            var restored = operation.Records![i].File;
+            if (previous != null && (previous.File.Hash != restored.Hash || previous.File.RelativePath != restored.RelativePath))
+                throw new IOException("回收记录已变化，已保留操作日志供重试。");
+        }
+        var remaining = original.Records!.Where(r => !restoredIds.Contains(r.File.Id)).ToList();
+        if (remaining.Count == 0)
+        {
+            File.Delete(path);
+            DeleteRecycleSummary(root, operation.RecycleId!);
+        }
+        else if (remaining.Count != original.Records!.Count)
+        {
+            WriteRecycleManifest(root, original with
+            {
+                Records = remaining,
+                Files = original.Files.Where(f => !restoredIds.Contains(f.RecordId)).ToList()
+            });
+        }
+    }
+
     private async Task RecoverRestoreAsync(string root, LibraryOperation operation, CancellationToken token)
     {
         ValidateRecycleOperation(root, operation);
@@ -138,8 +225,7 @@ public sealed partial class LibraryOperationsService
         if (current.Count == operation.Records!.Count && operation.Records.All(s =>
             current.Any(f => f.Id == s.File.Id && f.Hash == s.File.Hash && f.RelativePath == s.File.RelativePath)))
         {
-            File.Delete(RecyclePath(root, operation.RecycleId!));
-            DeleteRecycleSummary(root, operation.RecycleId!);
+            await CompleteRestoreAsync(root, operation, token);
             return;
         }
         if (current.Count != 0) throw new IOException("恢复记录状态不一致，请检查操作日志。");
@@ -177,6 +263,9 @@ public sealed partial class LibraryOperationsService
         RecyclePath(root, operation.RecycleId);
         if (operation.Records.Any(r => r.File.Id <= 0) || operation.Records.Select(r => r.File.Id).Distinct().Count() != operation.Records.Count)
             throw new IOException("回收记录包含重复或无效编号。");
+        if (operation.RestoredRecordIds is { } restored && (restored.Count != operation.Records.Count ||
+            restored.Any(id => id <= 0) || restored.Distinct().Count() != restored.Count))
+            throw new IOException("恢复文件清单无效。");
         foreach (var record in operation.Records) LibraryPaths.Resolve(root, record.File.RelativePath, contentOnly: true);
         foreach (var item in operation.Files)
         {
@@ -200,7 +289,9 @@ public sealed partial class LibraryOperationsService
         { JsonSerializer.Serialize(stream, operation); stream.Flush(true); }
         File.Move(temporary, path, true);
         TryWriteRecycleSummary(root, path, new(operation.RecycleId!, operation.DeletedAtUtc!.Value, operation.Records!.Count,
-            string.Join("、", operation.Records.Take(3).Select(r => r.File.OriginalName))), operation.Files);
+            string.Join("、", operation.Records.Take(3).Select(r => r.File.OriginalName))), operation.Files,
+            operation.Records.Select(r => new RecycledFile(operation.RecycleId!, r.File.Id, r.File.OriginalName,
+                r.File.RelativePath, r.File.Size, operation.DeletedAtUtc.Value, r.File.IsMissing)).ToList());
     }
 
     private static async Task<LibraryOperation> ReadRecycledOperationAsync(string root, string id, CancellationToken token)
@@ -213,10 +304,10 @@ public sealed partial class LibraryOperationsService
         return operation;
     }
 
-    private sealed record RecycleSummary(long Length, long ModifiedTicks, RecycledBatch Batch, List<OperationFile> Files);
+    private sealed record RecycleSummary(long Length, long ModifiedTicks, RecycledBatch Batch, List<OperationFile> Files, List<RecycledFile>? Entries = null);
     private sealed record RecycleSummaryHeader(long Length, long ModifiedTicks, RecycledBatch Batch);
     // These DTOs deliberately omit thumbnails and other large snapshot fields when upgrading old manifests.
-    private sealed record RecordName(string OriginalName);
+    private sealed record RecordName(int Id, string OriginalName, string RelativePath, long Size, bool IsMissing);
     private sealed record RecordSummary(RecordName File);
     private sealed record ManifestSummary(string Kind, string RecycleId, DateTime DeletedAtUtc, List<RecordSummary> Records, List<OperationFile> Files);
 
@@ -226,24 +317,24 @@ public sealed partial class LibraryOperationsService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.TraceWarning("无法清理回收区摘要缓存：" + ex.Message); }
     }
 
-    private static void TryWriteRecycleSummary(string root, string path, RecycledBatch batch, List<OperationFile> files)
+    private static void TryWriteRecycleSummary(string root, string path, RecycledBatch batch, List<OperationFile> files, List<RecycledFile> entries)
     {
-        try { WriteRecycleSummary(root, path, batch, files); }
+        try { WriteRecycleSummary(root, path, batch, files, entries); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.TraceWarning("无法写入回收区摘要缓存：" + ex.Message); }
     }
 
-    private static void WriteRecycleSummary(string root, string path, RecycledBatch batch, List<OperationFile> files)
+    private static void WriteRecycleSummary(string root, string path, RecycledBatch batch, List<OperationFile> files, List<RecycledFile> entries)
     {
         using var directory = LibraryPaths.HoldDirectory(root, Path.GetDirectoryName(path)!, create: true);
         var info = new FileInfo(path);
         var summary = LibraryPaths.Internal(root, ".recycle", batch.Id + ".summary");
         var temporary = LibraryPaths.Internal(root, ".recycle", batch.Id + ".summary.tmp");
         using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
-        { JsonSerializer.Serialize(stream, new RecycleSummary(info.Length, info.LastWriteTimeUtc.Ticks, batch, files)); stream.Flush(true); }
+        { JsonSerializer.Serialize(stream, new RecycleSummary(info.Length, info.LastWriteTimeUtc.Ticks, batch, files, entries)); stream.Flush(true); }
         File.Move(temporary, summary, true);
     }
 
-    private static async Task<List<RecycleSummary>> ReadRecycleSummariesAsync(string root, CancellationToken token, bool includeFiles = false)
+    private static async Task<List<RecycleSummary>> ReadRecycleSummariesAsync(string root, CancellationToken token, bool includeFiles = false, bool includeEntries = false)
     {
         var directory = LibraryPaths.Internal(root, ".recycle");
         var result = new List<RecycleSummary>();
@@ -261,7 +352,7 @@ public sealed partial class LibraryOperationsService
                     if (File.Exists(summaryPath))
                     {
                         using var input = WindowsFiles.OpenRead(summaryPath);
-                        if (includeFiles) summary = await JsonSerializer.DeserializeAsync<RecycleSummary>(input, cancellationToken: token);
+                        if (includeFiles || includeEntries) summary = await JsonSerializer.DeserializeAsync<RecycleSummary>(input, cancellationToken: token);
                         else
                         {
                             var header = await JsonSerializer.DeserializeAsync<RecycleSummaryHeader>(input, cancellationToken: token);
@@ -270,15 +361,21 @@ public sealed partial class LibraryOperationsService
                     }
                 }
                 catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { }
-                if (summary?.Batch == null || summary.Files == null || summary.Length != info.Length || summary.ModifiedTicks != info.LastWriteTimeUtc.Ticks || summary.Batch.Id != id)
+                if (summary?.Batch == null || summary.Files == null || summary.Length != info.Length || summary.ModifiedTicks != info.LastWriteTimeUtc.Ticks || summary.Batch.Id != id ||
+                    (includeEntries && (summary.Entries == null || summary.Entries.Count != summary.Batch.Count ||
+                        summary.Entries.Any(e => e == null || e.BatchId != id || e.RecordId <= 0) || summary.Entries.Select(e => e.RecordId).Distinct().Count() != summary.Entries.Count)))
                 {
                     using var input = WindowsFiles.OpenRead(path);
                     var manifest = await JsonSerializer.DeserializeAsync<ManifestSummary>(input, cancellationToken: token) ?? throw new IOException("回收记录为空。");
                     if (manifest.Kind != "delete" || manifest.RecycleId != id || manifest.Records is not { Count: > 0 } || manifest.Files == null)
                         throw new IOException("回收记录不完整。");
                     var batch = new RecycledBatch(id, manifest.DeletedAtUtc, manifest.Records.Count, string.Join("、", manifest.Records.Take(3).Select(r => r.File.OriginalName)));
-                    TryWriteRecycleSummary(root, path, batch, manifest.Files);
-                    summary = new(info.Length, info.LastWriteTimeUtc.Ticks, batch, manifest.Files);
+                    var entries = manifest.Records.Select(r => new RecycledFile(id, r.File.Id, r.File.OriginalName,
+                        r.File.RelativePath, r.File.Size, manifest.DeletedAtUtc, r.File.IsMissing)).ToList();
+                    if (entries.Any(e => e.RecordId <= 0) || entries.Select(e => e.RecordId).Distinct().Count() != entries.Count)
+                        throw new IOException("回收记录包含重复或无效编号。");
+                    TryWriteRecycleSummary(root, path, batch, manifest.Files, entries);
+                    summary = new(info.Length, info.LastWriteTimeUtc.Ticks, batch, manifest.Files, entries);
                 }
                 result.Add(summary);
             }

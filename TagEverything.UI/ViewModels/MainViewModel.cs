@@ -38,6 +38,7 @@ namespace TagEverything.UI.ViewModels
         private readonly FileManagementService _fileManagementService;
         private readonly LibraryMaintenanceService _maintenance;
         private readonly TagSummaryService _tagSummaries;
+        private readonly FileExtensionSummaryService _extensionSummaries;
         private CancellationTokenSource? _searchCts;
         private CancellationTokenSource? _loadCts;
         private CancellationTokenSource? _refreshCts;
@@ -191,13 +192,15 @@ namespace TagEverything.UI.ViewModels
         public MainViewModel(
             IServiceScopeFactory scopeFactory,
             LibraryMonitorService monitorService,
-            FileManagementService fileManagementService, LibraryMaintenanceService maintenance, TagSummaryService tagSummaries)
+            FileManagementService fileManagementService, LibraryMaintenanceService maintenance, TagSummaryService tagSummaries,
+            FileExtensionSummaryService extensionSummaries)
         {
             _scopeFactory = scopeFactory;
             _monitorService = monitorService;
             UntrackedFilesCount = monitorService.UntrackedFiles.Count;
             _fileManagementService = fileManagementService;
             _tagSummaries = tagSummaries;
+            _extensionSummaries = extensionSummaries;
             RestoreViewSettings();
             _maintenance = maintenance;
             _maintenance.Error += OnMonitoringError;
@@ -284,6 +287,7 @@ namespace TagEverything.UI.ViewModels
                 using var scope = _scopeFactory.CreateScope();
                 var dbContext = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
 
+                var extensions = await _extensionSummaries.ReadAsync(root, token);
                 var summaries = await _tagSummaries.ReadAsync(root, token);
 
                 var result = await new FileCatalogService().LoadPageAsync(dbContext, searchQuery, selectedTags, requestedPage, PageSize, token,
@@ -297,6 +301,7 @@ namespace TagEverything.UI.ViewModels
                 await App.Current.Dispatcher.InvokeAsync(() =>
                 {
                     if (token.IsCancellationRequested || _disposed) return;
+                    UpdateAvailableExtensions(extensions);
                     AvailableTags.Clear();
                     foreach (var summary in summaries)
                     {

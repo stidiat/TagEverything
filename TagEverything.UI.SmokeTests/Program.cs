@@ -100,6 +100,7 @@ internal static class Program
             services.AddSingleton<ImportQueueService>(); services.AddSingleton<SimilarityFeedbackService>(); services.AddSingleton<DuplicateDetectionService>();
             services.AddSingleton<TagService>(); services.AddSingleton<LibraryOperationsService>(); services.AddSingleton<LibrarySwitchService>(); services.AddSingleton<LibraryMaintenanceService>();
             services.AddSingleton<TagSummaryService>();
+            services.AddSingleton<FileExtensionSummaryService>();
             services.AddSingleton<ShellPreviewService>(); services.AddSingleton<ThumbnailStoreService>();
             services.AddSingleton(new FileManagementService(root));
             services.AddSingleton(sp => new LibraryMonitorService(root, sp.GetRequiredService<ImportAnalysisService>()));
@@ -113,6 +114,8 @@ internal static class Program
             main.Width = 1100; main.Height = 700; main.Show();
             var vm = (MainViewModel)main.DataContext;
             PumpUntil(() => !vm.IsLoading && vm.TotalFiles == 205);
+            Require(vm.AvailableExtensions.SequenceEqual(new[] { "全部类型", "TXT" }),
+                "Extension choices include only types in the whole library");
             vm.ExtensionFilter = "PDF";
             var filterTask = vm.ApplyAdvancedFiltersCommand.ExecuteAsync(null);
             PumpUntil(() => filterTask.IsCompleted && !vm.IsLoading);
@@ -124,6 +127,10 @@ internal static class Program
             Require(vm.TotalFiles == 205 && vm.FilterError.Length == 0, "Type, size and local date range combine");
             ((Expander)main.FindName("AdvancedFilters")).IsExpanded = true;
             var expansion = Stopwatch.StartNew(); PumpUntil(() => expansion.ElapsedMilliseconds > 400);
+            var extensionBox = (ComboBox)main.FindName("ExtensionFilterBox");
+            Require(extensionBox.Items.Cast<string>().SequenceEqual(vm.AvailableExtensions) && extensionBox.Text == ".TXT",
+                "Dynamic extension choices bind without replacing the typed filter");
+            CheckDynamicExtensionChoices(vm, extensionBox, root);
             Capture(main, "advanced-filters");
             vm.MinimumSizeMb = "invalid";
             filterTask = vm.ApplyAdvancedFiltersCommand.ExecuteAsync(null); PumpUntil(() => filterTask.IsCompleted);
@@ -266,17 +273,26 @@ internal static class Program
                 Require(bulkRecords.Count == 3 && bulkRecords.All(f => f.Tags.Select(t => t.Name).Order().SequenceEqual(new[] { "bulk", "shared" })),
                     "Bulk import and retry retain shared tags without individual dialogs");
             }
-            var deleted = provider.GetRequiredService<LibraryOperationsService>().DeleteAsync(root, bulkRecords);
+            var deleted = provider.GetRequiredService<LibraryOperationsService>().DeleteAsync(root, bulkRecords.Take(2).ToArray());
+            PumpUntil(() => deleted.IsCompleted); deleted.GetAwaiter().GetResult();
+            deleted = provider.GetRequiredService<LibraryOperationsService>().DeleteAsync(root, bulkRecords.Skip(2).ToArray());
             PumpUntil(() => deleted.IsCompleted); deleted.GetAwaiter().GetResult();
             var recycle = new RecycleWindow { Owner = main }; recycle.Show();
-            var deletedList = (ListBox)recycle.FindName("DeletedList");
-            PumpUntil(() => deletedList.Items.Count == 1);
+            var deletedList = (DataGrid)recycle.FindName("DeletedList");
+            PumpUntil(() => deletedList.Items.Count == 3);
+            CheckRecycleSorting(deletedList);
             Capture(recycle, "recycle");
-            deletedList.SelectedIndex = 0;
+            deletedList.SelectedItem = deletedList.Items.Cast<RecycledFile>().Single(f => f.RecordId == bulkRecords[0].Id);
+            ((Button)recycle.FindName("RestoreButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => recycle.Changed && deletedList.Items.Count == 2);
+            using (var db = new LibraryDbContext(root)) Require(db.Files.Count() == 207, "Recycle UI restores only the selected file from a deletion batch");
+            deletedList.SelectedItems.Add(deletedList.Items[0]);
+            deletedList.SelectedItems.Add(deletedList.Items[1]);
+            Require(((Button)recycle.FindName("RestoreButton")).IsEnabled, "Recycle UI supports selecting files from different deletion batches");
             ((Button)recycle.FindName("RestoreButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             PumpUntil(() => recycle.Changed && deletedList.Items.Count == 0);
             recycle.Close();
-            using (var db = new LibraryDbContext(root)) Require(db.Files.Count() == 209 && db.Tags.Any(t => t.Name == "shared"), "Recycle UI restores the complete batch and tags");
+            using (var db = new LibraryDbContext(root)) Require(db.Files.Count() == 209 && db.Tags.Any(t => t.Name == "shared"), "Recycle UI restores multiple selected files and their tags");
             vm.SearchTags.Add("bulk"); Reload(vm);
             var tagStage = 0;
             var tagTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
@@ -577,6 +593,85 @@ internal static class Program
         {
             menu.IsOpen = false;
         }
+    }
+
+    private static void CheckRecycleSorting(DataGrid grid)
+    {
+        Require(grid.Columns.Any(c => Equals(c.Header, "清除时间")), "Recycle UI exposes the expiration column");
+        Require(grid.Items.Cast<RecycledFile>().All(f => f.ExpiresAt == f.DeletedAtUtc.AddDays(30).ToLocalTime()),
+            "Recycle expiration is thirty days after deletion");
+        var onSorting = typeof(DataGrid).GetMethod("OnSorting", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        foreach (var column in grid.Columns)
+        {
+            for (var click = 0; click < 2; click++)
+            {
+                var ascending = column.SortDirection != System.ComponentModel.ListSortDirection.Ascending;
+                var previous = grid.ItemsSource;
+                onSorting.Invoke(grid, [new DataGridSortingEventArgs(column)]);
+                PumpUntil(() => !ReferenceEquals(previous, grid.ItemsSource));
+                var rows = grid.Items.Cast<RecycledFile>().ToArray();
+                Func<RecycledFile, IComparable> key = column.SortMemberPath switch
+                {
+                    nameof(RecycledFile.OriginalName) => f => f.OriginalName,
+                    nameof(RecycledFile.RelativePath) => f => f.RelativePath,
+                    nameof(RecycledFile.Size) => f => f.Size,
+                    nameof(RecycledFile.ExpiresAt) => f => f.ExpiresAt,
+                    _ => f => f.DeletedAtUtc
+                };
+                var comparer = Comparer<IComparable>.Create((a, b) => a is string text && b is string other
+                    ? StringComparer.OrdinalIgnoreCase.Compare(text, other) : a.CompareTo(b));
+                var expected = ascending ? rows.OrderBy(key, comparer) : rows.OrderByDescending(key, comparer);
+                Require(rows.Select(f => (f.BatchId, f.RecordId)).SequenceEqual(expected.Select(f => (f.BatchId, f.RecordId))),
+                    "Recycle column clicks toggle sorting by the actual field values");
+                Require(column.SortDirection == (ascending ? System.ComponentModel.ListSortDirection.Ascending : System.ComponentModel.ListSortDirection.Descending),
+                    "Recycle headers indicate the active sort direction");
+            }
+        }
+        Require(CollectionViewSource.GetDefaultView(grid.ItemsSource).SortDescriptions.Count == 0,
+            "Recycle sorting reloads globally instead of sorting only the displayed page");
+    }
+
+    private static void CheckDynamicExtensionChoices(MainViewModel vm, ComboBox extensionBox, string root)
+    {
+        var fixtures = new[]
+        {
+            new FileRecord { OriginalName = "extension-fixture.JpG", RelativePath = "extension-fixture.JpG", IsMissing = true },
+            new FileRecord { OriginalName = "extension-fixture", RelativePath = "extension-fixture", IsMissing = true }
+        };
+        using (var db = new LibraryDbContext(root))
+        {
+            var created = db.Files.First().FileCreationTime;
+            foreach (var file in fixtures) file.FileCreationTime = created;
+            db.Files.AddRange(fixtures);
+            db.SaveChanges();
+        }
+        Reload(vm);
+        Require(extensionBox.Items.Cast<string>().SequenceEqual(new[] { "全部类型", "无扩展名", "JPG", "TXT" })
+                && vm.ExtensionFilter == ".TXT" && extensionBox.Text == ".TXT" && vm.TotalFiles == 205,
+            "Library changes update choices independently of the active query and preserve typed filters");
+        foreach (var type in new[] { "JPG", "无扩展名" })
+        {
+            extensionBox.SelectedItem = type;
+            PumpUntil(() => vm.ExtensionFilter == type);
+            var filtering = vm.ApplyAdvancedFiltersCommand.ExecuteAsync(null);
+            PumpUntil(() => filtering.IsCompleted && !vm.IsLoading);
+            filtering.GetAwaiter().GetResult();
+            Require(vm.TotalFiles == 1, "Selecting a dynamic extension or no-extension choice filters correctly");
+        }
+        using (var db = new LibraryDbContext(root))
+        {
+            var fixtureIds = fixtures.Select(f => f.Id).ToArray();
+            db.Files.Where(f => fixtureIds.Contains(f.Id)).ExecuteDelete();
+        }
+        Reload(vm);
+        Require(extensionBox.Items.Cast<string>().SequenceEqual(new[] { "全部类型", "TXT" })
+                && vm.ExtensionFilter == "无扩展名" && extensionBox.Text == "无扩展名" && vm.TotalFiles == 0,
+            "Removing the last files of a type removes its choice while preserving the active filter");
+        vm.ExtensionFilter = ".TXT";
+        var reset = vm.ApplyAdvancedFiltersCommand.ExecuteAsync(null);
+        PumpUntil(() => reset.IsCompleted && !vm.IsLoading);
+        reset.GetAwaiter().GetResult();
+        Require(vm.TotalFiles == 205, "Original catalog and filter are restored after dynamic choice checks");
     }
 
     private static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }

@@ -8,7 +8,8 @@ namespace TagEverything.Core.Services;
 
 public sealed record OperationFile(int RecordId, string RelativePath, string StagedName, string Hash, string? FileIdentity = null);
 public sealed record LibraryOperation(string Kind, List<OperationFile> Files,
-    List<DeletedFileRecord>? Records = null, DateTime? DeletedAtUtc = null, string? RecycleId = null);
+    List<DeletedFileRecord>? Records = null, DateTime? DeletedAtUtc = null, string? RecycleId = null,
+    List<int>? RestoredRecordIds = null);
 public sealed record OperationProgress(string Stage, double Percent);
 
 /// <summary>Journaled file/database operations. All paths in journals are validated on recovery.</summary>

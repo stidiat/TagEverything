@@ -46,6 +46,66 @@
                 <Setter Property="Background" Value="{StaticResource DangerBrush}"/>
                 <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}"/>
             </Style>
+            <Style x:Key="SortableColumnHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource MaterialDesignDataGridColumnHeader}">
+                <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+                <Setter Property="BorderThickness" Value="0,0,1,1"/>
+                <Setter Property="SnapsToDevicePixels" Value="True"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="DataGridColumnHeader">
+                            <Grid Background="Transparent">
+                                <Border Background="{TemplateBinding Background}"
+                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                          RecognizesAccessKey="True" SnapsToDevicePixels="True">
+                                            <ContentPresenter.Resources>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="TextTrimming" Value="WordEllipsis"/>
+                                                    <Setter Property="materialDesign:TextBlockAssist.AutoToolTip" Value="True"/>
+                                                </Style>
+                                            </ContentPresenter.Resources>
+                                        </ContentPresenter>
+                                        <materialDesign:ListSortDirectionIndicator x:Name="SortDirectionIndicator"
+                                            Grid.Column="1" Width="14" Height="14" Margin="0,0,8,0"
+                                            VerticalAlignment="Center" IsTabStop="False"
+                                            Foreground="{StaticResource MutedBrush}"
+                                            ListSortDirection="{TemplateBinding SortDirection}" Visibility="Collapsed"/>
+                                    </Grid>
+                                </Border>
+                                <Thumb x:Name="PART_LeftHeaderGripper" HorizontalAlignment="Left"
+                                       Style="{StaticResource MaterialDesignGridColumnHeaderGripper}"/>
+                                <Thumb x:Name="PART_RightHeaderGripper" HorizontalAlignment="Right"
+                                       Style="{StaticResource MaterialDesignGridColumnHeaderGripper}"/>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+                                </Trigger>
+                                <Trigger Property="SortDirection" Value="Ascending">
+                                    <Setter TargetName="SortDirectionIndicator" Property="Visibility" Value="Visible"/>
+                                    <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+                                </Trigger>
+                                <Trigger Property="SortDirection" Value="Descending">
+                                    <Setter TargetName="SortDirectionIndicator" Property="Visibility" Value="Visible"/>
+                                    <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+                <Style.Triggers>
+                    <Trigger Property="Content" Value="{x:Null}">
+                        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
             <Style x:Key="FileMenuItem" TargetType="MenuItem">
                 <Setter Property="OverridesDefaultStyle" Value="True"/>
                 <Setter Property="Background" Value="Transparent"/>
