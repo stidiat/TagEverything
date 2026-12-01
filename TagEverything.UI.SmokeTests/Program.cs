@@ -52,6 +52,8 @@ internal static class Program
         errorWatcher.Start();
         try
         {
+            CheckLabelMeasurement();
+            if (args.Contains("--text-measurement-only")) return 0;
             string? mediaVideo = null;
             if (args.Contains("--media"))
             {
@@ -1535,6 +1537,39 @@ internal static class Program
             Reload(vm);
         }
     }
+    private static Size MeasureUnconstrainedLabel(TextBlock label)
+    {
+        var natural = new TextBlock { Text = label.Text, FontFamily = label.FontFamily, FontSize = label.FontSize,
+            FontWeight = label.FontWeight, FontStyle = label.FontStyle, FontStretch = label.FontStretch,
+            Language = label.Language, FlowDirection = label.FlowDirection, UseLayoutRounding = label.UseLayoutRounding };
+        // Detached controls default to Ideal formatting at system DPI; mirror the displayed label's metrics.
+        VisualTreeHelper.SetRootDpi(natural, VisualTreeHelper.GetDpi(label));
+        TextOptions.SetTextFormattingMode(natural, TextOptions.GetTextFormattingMode(label));
+        TextOptions.SetTextRenderingMode(natural, TextOptions.GetTextRenderingMode(label));
+        natural.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return natural.DesiredSize;
+    }
+
+    private static void CheckLabelMeasurement()
+    {
+        foreach (var scale in new[] { 1d, 1.25, 1.5, 2 })
+        foreach (var mode in new[] { TextFormattingMode.Display, TextFormattingMode.Ideal })
+        foreach (var text in new[] { "virtual-tag-0000", "suggest-partial", "单独", "WMWMmmm" })
+        {
+            var host = new Grid { UseLayoutRounding = true };
+            VisualTreeHelper.SetRootDpi(host, new DpiScale(scale, scale));
+            TextOptions.SetTextFormattingMode(host, mode);
+            var label = new TextBlock { Text = text, FontSize = 11, FontFamily = new FontFamily("Segoe UI"), HorizontalAlignment = HorizontalAlignment.Left };
+            host.Children.Add(label);
+            host.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            host.Arrange(new Rect(host.DesiredSize));
+            var measured = MeasureUnconstrainedLabel(label);
+            Require(Math.Abs(label.ActualWidth - measured.Width) <= 1 / scale + .01,
+                $"Label measurement uses the displayed font metrics: text='{text}', dpi={scale * 96}, mode={mode}, actual={label.ActualWidth}, measured={measured.Width}");
+        }
+        Console.WriteLine("PASS label measurement: 96/120/144/192 DPI, Display/Ideal, Latin and Chinese.");
+    }
+
     private static void CheckHorizontalTagLayout(ListBox list)
     {
         list.UpdateLayout();
@@ -1546,12 +1581,11 @@ internal static class Program
         foreach (var item in items)
         foreach (var label in Descendants<TextBlock>(item))
         {
-            var natural = new TextBlock { Text = label.Text, FontFamily = label.FontFamily, FontSize = label.FontSize,
-                FontWeight = label.FontWeight, FontStyle = label.FontStyle, FontStretch = label.FontStretch };
-            natural.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            if (natural.DesiredSize.Width < panel.ViewportWidth - 32)
+            var natural = MeasureUnconstrainedLabel(label);
+            if (natural.Width < panel.ViewportWidth - 32)
             {
-                Require(label.ActualWidth >= natural.DesiredSize.Width - .5, "Tag labels that fit are displayed fully without clipping");
+                Require(label.ActualWidth >= natural.Width - 1 / VisualTreeHelper.GetDpi(label).DpiScaleX,
+                    $"Tag labels that fit are displayed fully without clipping: text='{label.Text}', dpi={VisualTreeHelper.GetDpi(label).PixelsPerInchX}, mode={TextOptions.GetTextFormattingMode(label)}, actual={label.ActualWidth}, measured={natural.Width}");
                 var labelBounds = label.TransformToVisual(item).TransformBounds(new Rect(label.RenderSize));
                 Require(labelBounds.Right <= item.ActualWidth + .5, "A tag container is wide enough to show its full label");
                 if (VisualTreeHelper.GetParent(label) is Border chip)
