@@ -1,5 +1,16 @@
 # TagEverything 发布说明
 
+## V1.2.8
+
+- 预览仅一张图时直接打开大图并可直接关闭；多张图时先显示网格总览，点击指定图片进入大图，关闭大图返回总览并保留当前图片位置。继续支持缩放、拖动和键盘翻图。
+- 回收站新增“清空回收站”：显示文件总数并二次确认，默认取消；确认后永久清除所有分页中的回收项目，保留尚未清除或校验失败的文件。
+- 所有项目升级至 .NET 11，Entity Framework Core 和依赖注入组件同步升级至 11.0.0。
+- 开发环境需要 .NET 11 SDK，运行需要 .NET 11 Desktop Runtime（x64）；同步更新 CI、安装器检查及发布元数据。
+- 调整单文件发布配置，确保 FFmpeg 和 FFprobe 视频组件随应用复制到发布目录。
+- 安装器在缺少 .NET 11 Desktop Runtime（x64）时自动下载并验证 Microsoft 官方安装包，使用 Windows 安装程序补齐运行环境后继续；支持取消、失败重试和重启提示。
+- 应用更新的新版本提示移到操作按钮行下方，与“检查更新”按钮左侧对齐。
+- 统一“回收站”提示名称，并将重复整理页面的操作名称统一为“预览”和“打开”。
+
 ## V1.2.7
 
 - 左侧新增“重复整理”独立页面，扫描全库并分别展示完全重复、画面相似分组；支持分类筛选、横向并排预览、打开文件及查看视频截图。
@@ -105,7 +116,7 @@
 
 本轮另用 10 万条 JPG/MP4/PDF/TXT/PNG 混合记录测试（20% 视频，256 字节预览占位）：[优化前](performance-large-library-before.json)、[优化后](performance-large-library-after.json)。同机 Release 测量中，目录查询中位耗时约 285 → 76 ms，视频候选比较约 48 → 14 ms。目录查询测量 30 次，视频比较测量 10 次；不含建库、界面、实际媒体解码、备份恢复及文件监控开销。初版分配统计包含了额外查重测量，已从优化前记录中省略，不作内存前后对比。
 
-运行需要 Windows x64 和 .NET 9 Desktop Runtime。安装器和 `scripts/check-runtime.ps1` 检查该运行时。发布目录的 `release-info.json` 记录版本、时间、Git 版本/未提交状态和主程序 SHA-256。发布脚本不生成安装器；安装器另由 `scripts/build-installer.ps1` 编译。
+运行需要 Windows x64 和 .NET 11 Desktop Runtime。安装器会自动检测并联网安装缺少的运行时，`scripts/check-runtime.ps1` 可单独检查运行环境。发布目录的 `release-info.json` 记录版本、时间、Git 版本/未提交状态和主程序 SHA-256。发布脚本不生成安装器；安装器另由 `scripts/build-installer.ps1` 编译。
 
 ## 验证命令
 

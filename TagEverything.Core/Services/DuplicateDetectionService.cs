@@ -62,7 +62,7 @@ public class DuplicateDetectionService
         int? bestId = null;
         var bestDistance = int.MaxValue;
         var query = isVideo.HasValue
-            ? dbContext.Files.FromSqlInterpolated($"SELECT * FROM Files WHERE IsMissing=0 AND HasVisualFeatures=1 AND IsVideo={isVideo.Value}").AsNoTracking()
+            ? dbContext.Files.FromSql($"SELECT * FROM Files WHERE IsMissing=0 AND HasVisualFeatures=1 AND IsVideo={isVideo.Value}").AsNoTracking()
             : dbContext.Files.FromSqlRaw("SELECT * FROM Files WHERE IsMissing=0 AND HasVisualFeatures=1").AsNoTracking();
         if (isVideo == true && metadataJson != null && (await ReadFeaturesAsync(metadataJson, pHash, cancellationToken)).Duration is double duration)
         {

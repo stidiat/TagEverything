@@ -11,7 +11,7 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel Margin="0,0,0,16">
             <TextBlock Text="最近删除" FontSize="22" FontWeight="SemiBold"/>
-            <TextBlock Text="文件和标签保留 30 天，过期项在后台分批清理。恢复不会覆盖已有文件。" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0"/>
+            <TextBlock Text="文件和标签保留 30 天，过期项在后台分批清理。也可提前清空回收站，清空后无法恢复。恢复不会覆盖已有文件。" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0"/>
         </StackPanel>
         <DataGrid x:Name="DeletedList" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True"
                   SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="Selection_Changed"
@@ -43,9 +43,14 @@
                 <Button x:Name="NextButton" Content="下一页" Click="Next_Click" Style="{StaticResource QuietButton}"/>
             </StackPanel>
         </StackPanel>
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="RestoreButton" Content="恢复选中文件" IsEnabled="False" Click="Restore_Click" Style="{StaticResource PrimaryButton}"/>
-            <Button Content="关闭" Click="Close_Click" Style="{StaticResource QuietButton}" Margin="8,0,0,0"/>
-        </StackPanel>
+        <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Button x:Name="EmptyButton" Content="清空回收站" IsEnabled="False" Click="Empty_Click"
+                    Style="{StaticResource DangerButton}" HorizontalAlignment="Left"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="RestoreButton" Content="恢复选中文件" IsEnabled="False" Click="Restore_Click" Style="{StaticResource PrimaryButton}"/>
+                <Button Content="关闭" Click="Close_Click" Style="{StaticResource QuietButton}" Margin="8,0,0,0"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

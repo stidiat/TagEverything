@@ -149,6 +149,70 @@ public sealed partial class LibraryOperationsService
         await RecoverJournalAsync(root, journal, CancellationToken.None);
     }
 
+    public async Task<int> EmptyRecycleBinAsync(string root, IReadOnlyCollection<string> batchIds,
+        IProgress<OperationProgress>? progress = null, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(batchIds);
+        var ids = batchIds.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        // Validate the entire confirmed selection before deleting any files.
+        foreach (var id in ids) RecyclePath(root, id);
+        var cleared = 0;
+        for (var batchIndex = 0; batchIndex < ids.Length; batchIndex++)
+        {
+            token.ThrowIfCancellationRequested();
+            using var lease = await LibraryWriteLock.AcquireAsync(root, token);
+            EnsureNoPendingJournal(root);
+            var manifest = RecyclePath(root, ids[batchIndex]);
+            if (!File.Exists(manifest)) continue; // Already restored or cleaned by another operation.
+            using var directory = LibraryPaths.HoldDirectory(root, Path.GetDirectoryName(manifest)!);
+            var operation = await ReadRecycledOperationAsync(root, ids[batchIndex], token);
+            var files = operation.Files.ToDictionary(f => f.RecordId);
+            var removed = new HashSet<int>();
+            try
+            {
+                foreach (var record in operation.Records!)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (files.TryGetValue(record.File.Id, out var item))
+                    {
+                        var path = StagedPath(root, item, "delete");
+                        if (File.Exists(path))
+                        {
+                            using var parent = LibraryPaths.HoldDirectory(root, Path.GetDirectoryName(path)!);
+                            using var file = WindowsFiles.OpenForMove(path);
+                            await VerifyRecycledFileAsync(file, item, token);
+                            token.ThrowIfCancellationRequested();
+                            WindowsFiles.Delete(file, path);
+                        }
+                    }
+                    removed.Add(record.File.Id);
+                    cleared++;
+                    progress?.Report(new($"正在清空回收站：已清除 {cleared} 个文件。",
+                        (batchIndex + removed.Count / (double)operation.Records.Count) * 100 / ids.Length));
+                }
+            }
+            finally
+            {
+                // Persist completed deletions even when cancellation or a file error interrupts a batch.
+                // Files added to the recycle bin after confirmation are outside this batch snapshot.
+                if (removed.Count == operation.Records!.Count)
+                {
+                    File.Delete(manifest);
+                    DeleteRecycleSummary(root, operation.RecycleId!);
+                }
+                else if (removed.Count > 0)
+                {
+                    WriteRecycleManifest(root, operation with
+                    {
+                        Records = operation.Records.Where(r => !removed.Contains(r.File.Id)).ToList(),
+                        Files = operation.Files.Where(f => !removed.Contains(f.RecordId)).ToList()
+                    });
+                }
+            }
+        }
+        return cleared;
+    }
+
     public async Task PurgeDeletedAsync(string root, CancellationToken token = default)
     {
         while (await PurgeDeletedBatchAsync(root, 4, token) > 0) await Task.Yield();
@@ -314,13 +378,13 @@ public sealed partial class LibraryOperationsService
     private static void DeleteRecycleSummary(string root, string id)
     {
         try { var path = LibraryPaths.Internal(root, ".recycle", id + ".summary"); if (File.Exists(path)) File.Delete(path); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.TraceWarning("无法清理回收区摘要缓存：" + ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.TraceWarning("无法清理回收站摘要缓存：" + ex.Message); }
     }
 
     private static void TryWriteRecycleSummary(string root, string path, RecycledBatch batch, List<OperationFile> files, List<RecycledFile> entries)
     {
         try { WriteRecycleSummary(root, path, batch, files, entries); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.TraceWarning("无法写入回收区摘要缓存：" + ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.TraceWarning("无法写入回收站摘要缓存：" + ex.Message); }
     }
 
     private static void WriteRecycleSummary(string root, string path, RecycledBatch batch, List<OperationFile> files, List<RecycledFile> entries)

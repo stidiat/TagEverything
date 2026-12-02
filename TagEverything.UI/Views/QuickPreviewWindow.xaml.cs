@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -34,6 +35,40 @@ public partial class QuickPreviewWindow : Window
     private Vector _panStartOffset;
     public int PreviewCount => _images.Count;
     public int CurrentPreviewNumber => _images.Count == 0 ? 0 : _index + 1;
+    public bool IsOverview => OverviewPanel.Visibility == Visibility.Visible;
+    private bool HasOverview => _images.Count > 1;
+
+    public sealed class OverviewImage(int index, PreviewImage image, string path)
+    {
+        private bool _decoded;
+        private BitmapSource? _thumbnail;
+        public int Index => index;
+        public string Caption => $"第 {index + 1} 张" + (image.TimeSeconds is double seconds ? $" · {seconds:0.##} 秒" : "");
+        public BitmapSource? Thumbnail
+        {
+            get
+            {
+                // Virtualized cards decode small thumbnails only as they become visible.
+                if (_decoded) return _thumbnail;
+                _decoded = true;
+                try { _thumbnail = DecodeImage(image, 320); }
+                catch (Exception ex) when (IsImageException(ex)) { DiagnosticLog.Default.Write("preview-overview-image", path, ex); }
+                return _thumbnail;
+            }
+        }
+    }
+
+    private static bool IsImageException(Exception ex) => ex is IOException or FormatException or NotSupportedException or ArgumentException or
+        InvalidOperationException or System.Runtime.InteropServices.COMException;
+
+    private static BitmapSource DecodeImage(PreviewImage image, int width)
+    {
+        using var input = new MemoryStream(image.Data.ToArray(), false);
+        var bitmap = new BitmapImage();
+        bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.DecodePixelWidth = width;
+        bitmap.StreamSource = input; bitmap.EndInit(); bitmap.Freeze();
+        return bitmap;
+    }
 
     public QuickPreviewWindow(FileRecord record, string root)
     {
@@ -53,9 +88,6 @@ public partial class QuickPreviewWindow : Window
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        _pointerInPreviousZone = PreviousNavigationZone.IsMouseOver;
-        _pointerInNextZone = NextNavigationZone.IsMouseOver;
-        ResetNavigationVisibility();
         _loading = LoadImagesAsync(_stop.Token);
     }
 
@@ -68,7 +100,7 @@ public partial class QuickPreviewWindow : Window
     private void RestartNavigationCountdown()
     {
         _navigationHideTimer.Stop();
-        if (!_pointerInPreviousZone && !_pointerInNextZone) _navigationHideTimer.Start();
+        if (!IsOverview && !_pointerInPreviousZone && !_pointerInNextZone) _navigationHideTimer.Start();
     }
 
     private void PreviousNavigationZone_MouseEnter(object sender, MouseEventArgs e)
@@ -119,43 +151,79 @@ public partial class QuickPreviewWindow : Window
                     if (fallback is { Length: > 0 }) _images = [new(fallback)];
                 }
             }
-            ShowImage(0);
+            OverviewImages.ItemsSource = _images.Select((image, index) => new OverviewImage(index, image, _record.RelativePath)).ToList();
+            OverviewMessage.Text = "此文件暂无可用预览。";
+            OverviewMessage.Visibility = _images.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (_images.Count == 1) ShowImage(0);
+            else ShowOverview();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
             DiagnosticLog.Default.Write("quick-preview", _record.RelativePath, ex);
-            if (!token.IsCancellationRequested) PreviewMessage.Text = "暂时无法加载预览。\n" + ex.Message;
+            if (!token.IsCancellationRequested)
+            {
+                OverviewMessage.Text = "暂时无法加载预览。\n" + ex.Message;
+                PositionText.Text = "0 张预览图";
+            }
         }
+    }
+
+    private void ShowOverview()
+    {
+        EndPan(false);
+        _navigationHideTimer.Stop();
+        PreviewImageView.Source = null;
+        _zoomFactor = 1; _pan = new();
+        OverviewPanel.Visibility = Visibility.Visible;
+        DetailPanel.Visibility = ResetZoomButton.Visibility = Visibility.Collapsed;
+        PreviewHint.Text = "总览 · 点击任意一张查看大图 · Esc 关闭";
+        ClosePreviewButton.ToolTip = "关闭预览总览";
+        PositionText.Text = $"{_images.Count} 张预览图";
+        if (OverviewImages.Items.Count > 0)
+        {
+            OverviewImages.SelectedIndex = _index;
+            OverviewImages.ScrollIntoView(OverviewImages.SelectedItem);
+        }
+        OverviewImages.Focus();
+    }
+
+    private void OverviewImage_Click(object sender, RoutedEventArgs e)
+    {
+        if (((Button)sender).Tag is int index) ShowImage(index);
     }
 
     private void ShowImage(int index)
     {
+        if (_images.Count == 0) return;
+        var openingDetail = IsOverview;
+        OverviewPanel.Visibility = Visibility.Collapsed;
+        DetailPanel.Visibility = ResetZoomButton.Visibility = Visibility.Visible;
+        PreviewHint.Text = HasOverview
+            ? "滚轮缩放 · 鼠标拖动 · ← → 切换预览图 · 关闭 / 空格 / Esc 返回总览"
+            : "滚轮缩放 · 鼠标拖动 · 空格 / Esc 关闭";
+        ClosePreviewButton.ToolTip = HasOverview ? "关闭大图并返回总览" : "关闭预览";
+        if (openingDetail)
+        {
+            ClosePreviewButton.Focus();
+            _pointerInPreviousZone = PreviousNavigationZone.IsMouseOver;
+            _pointerInNextZone = NextNavigationZone.IsMouseOver;
+        }
         ResetNavigationVisibility();
-        var nextIndex = _images.Count == 0 ? 0 : Math.Clamp(index, 0, _images.Count - 1);
-        if (_images.Count > 0 && nextIndex == _index && PreviewImageView.Source != null) return;
+        var nextIndex = Math.Clamp(index, 0, _images.Count - 1);
+        if (nextIndex == _index && PreviewImageView.Source != null) return;
         EndPan();
         _zoomFactor = 1; _pan = new();
         PreviewImageView.Source = null;
         UpdateImageLayout();
-        if (_images.Count == 0)
-        {
-            PreviewMessage.Text = "此文件暂无可用预览。";
-            PositionText.Text = "0 张预览图";
-            return;
-        }
         _index = nextIndex;
         var image = _images[_index];
         try
         {
-            using var input = new MemoryStream(image.Data.ToArray(), false);
-            var bitmap = new BitmapImage();
-            bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.DecodePixelWidth = 1280;
-            bitmap.StreamSource = input; bitmap.EndInit(); bitmap.Freeze();
-            PreviewImageView.Source = bitmap;
+            PreviewImageView.Source = DecodeImage(image, 1280);
             PreviewMessage.Visibility = Visibility.Collapsed;
         }
-        catch (Exception ex) when (ex is IOException or NotSupportedException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        catch (Exception ex) when (IsImageException(ex))
         {
             DiagnosticLog.Default.Write("quick-preview-image", _record.RelativePath, ex);
             PreviewMessage.Text = "这张预览图无法读取。";
@@ -284,20 +352,44 @@ public partial class QuickPreviewWindow : Window
 
     private void PreviousImage_Click(object sender, RoutedEventArgs e) => ShowImage(_index - 1);
     private void NextImage_Click(object sender, RoutedEventArgs e) => ShowImage(_index + 1);
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Close_Click(object sender, RoutedEventArgs e) => ClosePreview();
+    private void ClosePreview()
+    {
+        if (IsOverview || !HasOverview) Close();
+        else ShowOverview();
+    }
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (Keyboard.Modifiers != ModifierKeys.None) return;
+        if (IsOverview)
+        {
+            if (e.Key == Key.Escape) { if (!e.IsRepeat) Close(); }
+            else if (e.Key is Key.Enter or Key.Space && OverviewImages.IsKeyboardFocusWithin && OverviewImages.SelectedIndex >= 0)
+            { if (!e.IsRepeat) ShowImage(OverviewImages.SelectedIndex); }
+            else return;
+            e.Handled = true;
+            return;
+        }
         switch (e.Key)
         {
             case Key.Left: case Key.PageUp: ShowImage(_index - 1); break;
             case Key.Right: case Key.PageDown: ShowImage(_index + 1); break;
             case Key.Home: ShowImage(0); break;
             case Key.End: ShowImage(_images.Count - 1); break;
-            case Key.Escape: case Key.Space: if (!e.IsRepeat) Close(); break;
+            case Key.Escape: case Key.Space: if (!e.IsRepeat) ClosePreview(); break;
             default: return;
         }
         e.Handled = true;
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (HasOverview && !IsOverview && IsVisible && Owner?.IsVisible != false && !Dispatcher.HasShutdownStarted)
+        {
+            e.Cancel = true;
+            ShowOverview();
+        }
+        base.OnClosing(e);
     }
 
     protected override void OnClosed(EventArgs e)
@@ -306,7 +398,7 @@ public partial class QuickPreviewWindow : Window
         _navigationHideTimer.Stop();
         _stop.Cancel();
         _ = _loading.ContinueWith(_ => _stop.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        PreviewImageView.Source = null; _images = [];
+        PreviewImageView.Source = null; OverviewImages.ItemsSource = null; _images = [];
         base.OnClosed(e);
     }
 }

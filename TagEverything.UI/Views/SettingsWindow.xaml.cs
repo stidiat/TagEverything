@@ -201,7 +201,7 @@ namespace TagEverything.UI.Views
             finally { EndMaintenance(); }
             var message = $"备份时间：{preview.Manifest.CreatedAtUtc.ToLocalTime():g}\n来源库：{preview.Manifest.LibraryPath}\n\n" +
                 $"共 {preview.TotalFiles} 条记录\n内容匹配 {preview.MatchingFiles} 条，内容不同 {preview.DifferentFiles} 条\n文件缺失 {preview.MissingFiles} 条，无法核验 {preview.UnavailableFiles} 条\n\n" +
-                "只有内容匹配的文件会建立关联，其余保留为缺失记录。确认时会再次核验。当前文件记录和标签将替换为备份内容，实际文件和回收区保持原样；操作前会自动备份当前数据库。";
+                "只有内容匹配的文件会建立关联，其余保留为缺失记录。确认时会再次核验。当前文件记录和标签将替换为备份内容，实际文件和回收站保持原样；操作前会自动备份当前数据库。";
             if (!PromptWindow.ConfirmDelete(message, "恢复库备份", "恢复备份"))
             { MaintenanceStatus.Text = "已取消恢复备份。"; return; }
             await RunBackupOperationAsync(async (token, progress) =>

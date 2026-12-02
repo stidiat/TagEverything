@@ -46,8 +46,8 @@ internal partial class PromptWindow : Window
     public static void ShowError(string message, string title, Window? owner = null) =>
         ShowPrompt(message, title, Tone.Error, owner);
 
-    public static bool ConfirmDelete(string message, string title, string confirmLabel) =>
-        ShowPrompt(message, title, Tone.Delete, confirmLabel: confirmLabel);
+    public static bool ConfirmDelete(string message, string title, string confirmLabel, Window? owner = null) =>
+        ShowPrompt(message, title, Tone.Delete, owner, confirmLabel);
 
     public static bool Confirm(string message, string title, string confirmLabel, Window? owner = null) =>
         ShowPrompt(message, title, Tone.Information, owner, confirmLabel);

@@ -23,7 +23,7 @@ public sealed class TagService
         if (target == null) { source.Name = targetName; await db.SaveChangesAsync(token); }
         else
         {
-            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT OR IGNORE INTO FileTags (FilesId, TagsId) SELECT FilesId, {target.Id} FROM FileTags WHERE TagsId={sourceId}", token);
+            await db.Database.ExecuteSqlAsync($"INSERT OR IGNORE INTO FileTags (FilesId, TagsId) SELECT FilesId, {target.Id} FROM FileTags WHERE TagsId={sourceId}", token);
             await db.Tags.Where(t => t.Id == sourceId).ExecuteDeleteAsync(token);
         }
         await transaction.CommitAsync(token);

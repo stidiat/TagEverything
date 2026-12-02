@@ -42,7 +42,7 @@ $releaseInfo = [ordered]@{
     builtAtUtc = [DateTime]::UtcNow.ToString('o')
     revision = [string]$revision
     includesUncommittedChanges = $dirty
-    runtime = 'Microsoft.WindowsDesktop.App 9.x x64'
+    runtime = 'Microsoft.WindowsDesktop.App 11.x x64'
     sha256 = (Get-FileHash -LiteralPath (Join-Path $publishDir 'TagEverything.exe') -Algorithm SHA256).Hash
 }
 $releaseInfo | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $publishDir 'release-info.json') -Encoding utf8

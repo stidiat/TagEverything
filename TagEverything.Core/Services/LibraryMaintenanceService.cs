@@ -33,7 +33,7 @@ public sealed class LibraryMaintenanceService(LibraryOperationsService operation
                                 await Task.Delay(100, stop.Token);
                         }
                         catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
-                        catch (Exception ex) { if (!stop.IsCancellationRequested) Error?.Invoke(this, new("回收区清理", ex)); }
+                        catch (Exception ex) { if (!stop.IsCancellationRequested) Error?.Invoke(this, new("回收站清理", ex)); }
                         finally { firstSweep.TrySetResult(); }
                         await Task.Delay(_interval, stop.Token);
                     }

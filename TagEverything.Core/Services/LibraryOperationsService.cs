@@ -225,7 +225,7 @@ public sealed partial class LibraryOperationsService
                 foreach (var file in Directory.EnumerateFiles(trash).Where(f => !retained.Contains(Path.GetFileName(f))))
                 { Preserve(root, file); messages.Add("未知暂存文件已保留到 recovered。"); }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException) { messages.Add("回收区清单待检查，已保留暂存文件：" + ex.Message); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { messages.Add("回收站清单待检查，已保留暂存文件：" + ex.Message); }
         }
         if (!Directory.EnumerateFiles(directory, "*.json").Any())
             foreach (var partial in Directory.EnumerateFiles(directory, "*.partial")) { Preserve(root, partial); messages.Add("未知导入暂存已保留到 recovered。"); }

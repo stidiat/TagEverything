@@ -531,10 +531,10 @@ namespace TagEverything.UI.ViewModels
 
             var prompt = record.IsMissing
                 ? $"缺失文件「{record.OriginalName}」的记录及其标签关联将被移除。"
-                : $"文件「{record.OriginalName}」将移至回收区，30 天内可恢复文件和标签。";
+                : $"文件「{record.OriginalName}」将移至回收站，30 天内可恢复文件和标签。";
             if (PromptWindow.ConfirmDelete(prompt,
                 record.IsMissing ? "移除缺失记录" : "确认删除",
-                record.IsMissing ? "移除记录" : "移至回收区"))
+                record.IsMissing ? "移除记录" : "移至回收站"))
             {
                 try
                 {
@@ -567,7 +567,7 @@ namespace TagEverything.UI.ViewModels
 
             var missing = recordList.Count(f => f.IsMissing);
             if (PromptWindow.ConfirmDelete(
-                $"确定要移除这 {count} 条记录吗？\n其中 {count - missing} 个文件将移至回收区，{missing} 条缺失记录将移除标签关联。30 天内可恢复。",
+                $"确定要移除这 {count} 条记录吗？\n其中 {count - missing} 个文件将移至回收站，{missing} 条缺失记录将移除标签关联。30 天内可恢复。",
                 "确认批量删除", missing == count ? "移除记录" : "确认删除"))
             {
                 try

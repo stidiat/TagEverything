@@ -14,6 +14,10 @@ try {
     $installArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOICONS /TASKS="" /DIR="' + $target + '" /LOG="' + (Join-Path $smokeRoot 'install.log') + '"'
     $installation = Start-Process -FilePath $installer -ArgumentList $installArgs -Wait -PassThru -WindowStyle Hidden
     if ($installation.ExitCode -ne 0) { throw "Installer failed: $($installation.ExitCode)" }
+    $installLog = Get-Content -LiteralPath (Join-Path $smokeRoot 'install.log') -Raw
+    if (!$installLog.Contains('.NET 11 Desktop Runtime (x64) is already installed; skipping download.')) {
+        throw 'Installer did not detect the existing .NET 11 runtime.'
+    }
     $exe = Join-Path $target 'TagEverything.exe'
     if (!(Test-Path -LiteralPath $exe)) { throw 'Main executable missing after installation.' }
     $appProcess = Start-Process -FilePath $exe -ArgumentList ('"' + $library + '"') -PassThru -WindowStyle Hidden

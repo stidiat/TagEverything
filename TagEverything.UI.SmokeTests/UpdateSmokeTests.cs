@@ -33,7 +33,7 @@ internal static partial class Program
         Require(!((Button)window.FindName("CheckUpdateButton")).IsEnabled, "Settings reflect the background version check in progress");
         response.SetResult(UpdateResponse());
         PumpUntil(() => silent.IsCompleted && ((Button)window.FindName("DownloadUpdateButton")).IsVisible);
-        Require(((TextBlock)window.FindName("UpdateNotice")).Text == "存在新版本 1.3.0", "Silent check displays the new version beside the check button");
+        Require(((TextBlock)window.FindName("UpdateNotice")).Text == "存在新版本 1.3.0", "Silent check displays the new version below the update buttons");
         Capture(window, "settings-update");
         window.Close();
         window = new SettingsWindow(updates) { Owner = main };

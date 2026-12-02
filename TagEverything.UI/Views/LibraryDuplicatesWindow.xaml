@@ -68,8 +68,8 @@
                                         <TextBlock Text="{Binding MediaDetails}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                                         <TextBlock Text="SHA-256" FontWeight="SemiBold" Margin="0,12,0,4"/>
                                         <TextBlock Text="{Binding Record.Hash}" TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource MutedBrush}"/>
-                                        <Button Content="查看大图 / 视频截图" Click="Preview_Click" Style="{StaticResource QuietButton}" Margin="0,14,0,0"/>
-                                        <Button Content="打开原文件" Click="Open_Click" Style="{StaticResource QuietButton}" Margin="0,6,0,0"/>
+                                        <Button Content="预览" Click="Preview_Click" Style="{StaticResource QuietButton}" Margin="0,14,0,0"/>
+                                        <Button Content="打开" Click="Open_Click" Style="{StaticResource QuietButton}" Margin="0,6,0,0"/>
                                     </StackPanel>
                                 </ScrollViewer>
                             </Border>

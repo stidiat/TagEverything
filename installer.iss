@@ -1,5 +1,5 @@
 ﻿#ifndef MyAppVersion
-  #define MyAppVersion "1.2.7"
+  #define MyAppVersion "1.2.8"
 #endif
 
 [Setup]
@@ -23,10 +23,13 @@ ChangesAssociations=yes
 AppId=TagEverything-Isolated-Smoke
 PrivilegesRequired=lowest
 CreateUninstallRegKey=no
+#else
+PrivilegesRequired=admin
 #endif
 
 [Files]
 Source: "publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "scripts\verify-dotnet-installer.ps1"; Flags: dontcopy
 
 [Icons]
 #ifndef SmokeTest
@@ -46,44 +49,109 @@ Root: HKCR; Subkey: "TagEverythingLibrary\shell\open\command"; ValueType: string
 #endif
 
 [Run]
-Filename: "{app}\TagEverything.exe"; Description: "{cm:LaunchProgram,TagEverything}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\TagEverything.exe"; Description: "{cm:LaunchProgram,TagEverything}"; Flags: nowait postinstall skipifsilent; Check: CanLaunchApplication
 
 [Code]
 var
   DeleteSettingsOnUninstall: Boolean;
   SettingsPath: String;
+  RuntimeDownloadPage: TDownloadWizardPage;
+  RuntimeInstallPage: TOutputProgressWizardPage;
+
+#include "setup/dotnet-runtime.iss"
 
 function HasDesktopRuntime: Boolean;
 var
   Root: String;
-  RuntimePath: String;
-  FindRec: TFindRec;
 begin
-  Result := False;
   if not RegQueryStringValue(HKLM64, 'SOFTWARE\dotnet\Setup\InstalledVersions\x64', 'InstallLocation', Root) then
     Root := ExpandConstant('{pf64}\dotnet');
-  RuntimePath := AddBackslash(Root) + 'shared\Microsoft.WindowsDesktop.App\';
-  if FindFirst(RuntimePath + '9.*', FindRec) then
-  begin
+  Result := HasDesktopRuntimeAt(Root);
+end;
+
+procedure InitializeWizard;
+begin
+  RuntimeDownloadPage := CreateDownloadPage('下载 .NET 11 运行环境',
+    '正在从 Microsoft 下载 .NET 11 Desktop Runtime（x64）。', nil);
+  RuntimeDownloadPage.ShowBaseNameInsteadOfUrl := True;
+  RuntimeInstallPage := CreateOutputProgressPage('安装 .NET 11 运行环境',
+    '正在运行 Microsoft Windows 安装程序，请稍候。');
+end;
+
+function InstallDesktopRuntime(var ResultCode: Integer): String;
+var
+  InstallerPath, Parameters: String;
+  VerificationCode: Integer;
+begin
+  Result := '';
+  InstallerPath := ExpandConstant('{tmp}\windowsdesktop-runtime-11-win-x64.exe');
+  RuntimeDownloadPage.Clear;
+  RuntimeDownloadPage.Add('https://aka.ms/dotnet/11.0/windowsdesktop-runtime-win-x64.exe',
+    'windowsdesktop-runtime-11-win-x64.exe', '');
+  RuntimeDownloadPage.Show;
+  try
     try
-      repeat
-        if FileExists(RuntimePath + FindRec.Name + '\PresentationFramework.dll') then
-        begin
-          Result := True;
-          Break;
-        end;
-      until not FindNext(FindRec);
-    finally
-      FindClose(FindRec);
+      RuntimeDownloadPage.Download;
+    except
+      Log('Runtime download failed: ' + GetExceptionMessage);
+      if RuntimeDownloadPage.AbortedByUser then
+        Result := '.NET 11 下载已取消。请重试后继续安装。'
+      else
+        Result := '无法下载 .NET 11 运行环境。请检查网络连接，然后重试。' + #13#10 + GetExceptionMessage;
     end;
+  finally
+    RuntimeDownloadPage.Hide;
+  end;
+  if Result <> '' then
+    Exit;
+
+  RuntimeInstallPage.SetText('正在验证 Microsoft 数字签名…', '');
+  RuntimeInstallPage.Show;
+  try
+    ExtractTemporaryFile('verify-dotnet-installer.ps1');
+    Parameters := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+      ExpandConstant('{tmp}\verify-dotnet-installer.ps1') + '" -InstallerPath "' + InstallerPath + '"';
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Parameters,
+      '', SW_HIDE, ewWaitUntilTerminated, VerificationCode) then
+      Result := '无法启动 Windows 数字签名验证。请重试。'
+    else if VerificationCode <> 0 then
+      Result := '.NET 11 安装包的 Microsoft 数字签名验证失败。请检查网络连接并重试。';
+    if Result <> '' then
+      Exit;
+
+    RuntimeInstallPage.SetText('正在安装 .NET 11 Desktop Runtime（x64）…', '此过程可能需要几分钟。');
+    Parameters := '/install /quiet /norestart /log "' + ExpandConstant('{tmp}\dotnet11-install.log') + '"';
+    if not Exec(InstallerPath, Parameters, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      Result := '无法启动 Microsoft .NET 11 安装程序。Windows 错误代码：' + IntToStr(ResultCode) + '。';
+  finally
+    RuntimeInstallPage.Hide;
   end;
 end;
 
-function InitializeSetup: Boolean;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := HasDesktopRuntime;
-  if not Result then
-    MsgBox('TagEverything requires .NET 9 Desktop Runtime (x64). Install it from https://dotnet.microsoft.com/download/dotnet/9.0 and run Setup again.', mbError, MB_OK);
+  Result := EnsureDesktopRuntime(NeedsRestart);
+end;
+
+function NeedRestart: Boolean;
+begin
+  Result := RuntimeRestartRequired;
+end;
+
+function CanLaunchApplication: Boolean;
+begin
+  Result := not RuntimeRestartRequired;
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result := MemoDirInfo + NewLine + NewLine + MemoGroupInfo + NewLine + NewLine + MemoTasksInfo;
+  if not HasDesktopRuntime then
+  begin
+    Result := Result + NewLine + NewLine + '所需运行环境：' + NewLine + Space +
+      '将自动从 Microsoft 下载并安装 .NET 11 Desktop Runtime（x64）。';
+  end;
 end;
 
 function InitializeUninstall: Boolean;

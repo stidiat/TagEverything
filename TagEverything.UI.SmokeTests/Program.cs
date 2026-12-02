@@ -148,6 +148,18 @@ internal static partial class Program
                 main.Close();
                 return 0;
             }
+            if (args.Contains("--recycle-only"))
+            {
+                CheckEmptyRecycleBin(main, root);
+                main.Close();
+                return 0;
+            }
+            if (args.Contains("--preview-only"))
+            {
+                CheckQuickPreview(main, vm, root);
+                main.Close();
+                return 0;
+            }
             if (args.Contains("--selection-only"))
             {
                 CheckTileCentering(main, vm);
@@ -340,6 +352,7 @@ internal static partial class Program
             ((Button)recycle.FindName("RestoreButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             PumpUntil(() => recycle.Changed && deletedList.Items.Count == 0);
             recycle.Close();
+            CheckEmptyRecycleBin(main, root);
             using (var db = new LibraryDbContext(root)) Require(db.Files.Count() == 209 && db.Tags.Any(t => t.Name == "shared"), "Recycle UI restores multiple selected files and their tags");
             vm.SearchTags.Add("bulk"); Reload(vm);
             var tagStage = 0;
@@ -390,7 +403,7 @@ internal static partial class Program
                 .Select(name => Path.Combine(root, "TagEverythingData", name)).ToList();
             File.WriteAllText(canceledPaths[1], "canceled active unique content");
             File.WriteAllText(canceledPaths[2], "canceled later unique content");
-            using (LibraryWriteLock.AcquireAsync(root).GetAwaiter().GetResult())
+            using (AcquireLibraryWriteLock(root))
             {
                 var canceledImport = (Task)runImports.Invoke(main, [canceledPaths, false, new BatchImportOptions(["cancel-tags"], false)])!;
                 PumpUntil(() => vm.ImportStatus.Contains("cancel-active.txt"));
@@ -414,7 +427,7 @@ internal static partial class Program
                 File.WriteAllText(retryPaths[i], "retry group unique " + i);
             }
             Require(vm.FailedImportsCount == 2, "Two retry groups have separate saved tag options");
-            using (LibraryWriteLock.AcquireAsync(root).GetAwaiter().GetResult())
+            using (AcquireLibraryWriteLock(root))
             {
                 typeof(MainWindow).GetMethod("RetryImports_Click", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(main, [null, new RoutedEventArgs()]);
                 PumpUntil(() => vm.ImportStatus.Contains("retry-first.txt"));
@@ -442,7 +455,7 @@ internal static partial class Program
             CheckBackupCancellation(settingsWindow);
             var maintenance = typeof(SettingsWindow).GetMethod("RunMaintenanceAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
             Task backupTask;
-            using (LibraryWriteLock.AcquireAsync(root).GetAwaiter().GetResult())
+            using (AcquireLibraryWriteLock(root))
             {
                 Func<Task<string>> backupAction = async () =>
                 {
@@ -497,7 +510,7 @@ internal static partial class Program
             // Use the same switch routine as the folder picker without opening the native dialog.
             var switchLibrary = typeof(SettingsWindow).GetMethod("SwitchLibraryAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
             Task switching;
-            using (LibraryWriteLock.AcquireAsync(newLibrary).GetAwaiter().GetResult())
+            using (AcquireLibraryWriteLock(newLibrary))
             {
                 switching = (Task)switchLibrary.Invoke(settingsWindow, [newLibrary])!;
                 settingsWindow.Close();
@@ -638,7 +651,7 @@ internal static partial class Program
             Reload(vm); list.SelectedItem = target; main.UpdateLayout();
             Require(vm.SelectedFilesCount == 1, "Quick preview begins with one selected card");
             var checkedNavigation = false;
-            void RunAndCheck(Action open, int expectedCount = 3)
+            void RunAndCheck(Action open, int expectedCount = 3, Action<QuickPreviewWindow>? closeSingle = null)
             {
                 Exception? failure = null;
                 var inspection = main.Dispatcher.InvokeAsync(() =>
@@ -646,10 +659,36 @@ internal static partial class Program
                     var window = Application.Current.Windows.OfType<QuickPreviewWindow>().Single();
                     try
                     {
-                        PumpUntil(() => window.PreviewCount == expectedCount && ((System.Windows.Controls.Image)window.FindName("PreviewImageView")).Source != null);
+                        var overview = (ListBox)window.FindName("OverviewImages");
+                        var image = (Image)window.FindName("PreviewImageView");
+                        PumpUntil(() => window.PreviewCount == expectedCount && overview.Items.Count == expectedCount);
                         Require(window.Title.StartsWith("预览 · ", StringComparison.Ordinal), "The preview window uses the shortened name");
+                        if (expectedCount == 1)
+                        {
+                            Require(!window.IsOverview && image.Source != null && window.CurrentPreviewNumber == 1,
+                                "A single saved preview or thumbnail fallback opens directly in detail");
+                            Require(!((TextBlock)window.FindName("PreviewHint")).Text.Contains("总览"),
+                                "Single-image instructions describe closing the preview directly");
+                            Capture(window, "single-preview");
+                            if (closeSingle != null) closeSingle(window);
+                            else RaiseKey(window, Key.Escape);
+                            Require(!window.IsVisible, "Closing a single-image preview exits without an overview");
+                            return;
+                        }
+                        Require(window.IsOverview && image.Source == null, "Preview always starts with all images in the overview");
+                        Capture(window, "preview-overview");
+                        ClickOverviewImage(window, expectedCount - 1);
+                        Require(window.CurrentPreviewNumber == expectedCount && image.Source != null,
+                            "Clicking a thumbnail opens that exact image");
+                        window.Close();
+                        Require(window.IsVisible && window.IsOverview && overview.SelectedIndex == expectedCount - 1,
+                            "The title-bar close returns to the overview and retains the current image");
+                        ClickOverviewImage(window, 0);
+                        ((Button)window.FindName("ClosePreviewButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        Require(window.IsOverview && window.IsVisible, "The detail close button returns to the overview");
+                        ClickOverviewImage(window, 0);
                         Require(window.CurrentPreviewNumber == 1 && !((Button)window.FindName("PreviousImageButton")).IsEnabled,
-                            "Quick preview opens on the first saved image");
+                            "The first overview thumbnail opens the first saved image");
                         if (expectedCount > 1)
                         {
                             if (!checkedNavigation)
@@ -666,10 +705,12 @@ internal static partial class Program
                             Capture(window, "quick-preview");
                         }
                         RaiseKey(window, Key.Escape);
-                        Require(!window.IsVisible, "Escape closes quick preview");
+                        Require(window.IsVisible && window.IsOverview, "Escape returns from detail to the overview");
+                        RaiseKey(window, Key.Escape);
+                        Require(!window.IsVisible, "Escape closes the overview");
                     }
                     catch (Exception ex) { failure = ex; }
-                    finally { window.Close(); }
+                    finally { ClosePreviewCompletely(window); }
                 });
                 open(); inspection.GetAwaiter().GetResult();
                 if (failure != null) throw failure;
@@ -691,10 +732,19 @@ internal static partial class Program
             var search = (TextBox)main.FindName("SearchBox"); search.Focus(); RaiseKey(search, Key.Space);
             Require(!Application.Current.Windows.OfType<QuickPreviewWindow>().Any(), "Space in the search box does not open quick preview");
             using (var db = new LibraryDbContext(root))
+                db.Files.Where(f => f.Id == target.Id).ExecuteUpdate(s => s.SetProperty(f => f.PreviewImagesData,
+                    PreviewImagePack.Encode(new[] { new PreviewImage(first, 1) })));
+            RunAndCheck(() => vm.PreviewFileCommand.Execute(target), 1,
+                window => ((Button)window.FindName("ClosePreviewButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+            RunAndCheck(() => vm.PreviewFileCommand.Execute(target), 1, window => window.Close());
+            RunAndCheck(() => vm.PreviewFileCommand.Execute(target), 1, window => RaiseKey(window, Key.Space));
+            using (var db = new LibraryDbContext(root))
                 db.Files.Where(f => f.Id == target.Id).ExecuteUpdate(s => s.SetProperty(f => f.PreviewImagesData, (byte[]?)null));
             RunAndCheck(() => vm.PreviewFileCommand.Execute(target), 1);
+            CheckPreviewOverviewVariants(main, target, root, first);
             using (var db = new LibraryDbContext(root))
-                db.Files.Where(f => f.Id == target.Id).ExecuteUpdate(s => s.SetProperty(f => f.Thumbnail, (byte[]?)null).SetProperty(f => f.IsMissing, true));
+                db.Files.Where(f => f.Id == target.Id).ExecuteUpdate(s => s.SetProperty(f => f.Thumbnail, (byte[]?)null)
+                    .SetProperty(f => f.PreviewImagesData, (byte[]?)null).SetProperty(f => f.IsMissing, true));
             var empty = new QuickPreviewWindow(target, root) { Owner = main }; empty.Show();
             PumpUntil(() => ((TextBlock)empty.FindName("PositionText")).Text == "0 张预览图");
             Require(empty.PreviewCount == 0 && !((Button)empty.FindName("NextImageButton")).IsEnabled, "Missing files without previews have a clear empty state");
@@ -702,7 +752,7 @@ internal static partial class Program
         }
         finally
         {
-            foreach (var window in Application.Current.Windows.OfType<QuickPreviewWindow>().ToArray()) window.Close();
+            foreach (var window in Application.Current.Windows.OfType<QuickPreviewWindow>().ToArray()) ClosePreviewCompletely(window);
             using (var db = new LibraryDbContext(root))
                 db.Files.Where(f => f.Id == target.Id).ExecuteUpdate(s => s.SetProperty(f => f.Thumbnail, previousThumbnail)
                     .SetProperty(f => f.PreviewImagesData, previousGallery).SetProperty(f => f.MetadataJson, previousMetadata).SetProperty(f => f.IsMissing, wasMissing));
@@ -1177,7 +1227,7 @@ internal static partial class Program
             Require(persisted.Current.VideoPreviewImageCount == 2, "A positive preview count persists across settings reloads");
             countInput.Text = "1";
             PumpUntil(() => App.Settings.Current.VideoPreviewImageCount == 1);
-            using (LibraryWriteLock.AcquireAsync(root).GetAwaiter().GetResult())
+            using (AcquireLibraryWriteLock(root))
             {
                 deep.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Require(!body.IsEnabled && progress.IsVisible && cancel.IsVisible, "Deep check exposes progress in settings and disables conflicting actions");
@@ -1643,6 +1693,13 @@ internal static partial class Program
         var reload = vm.LoadFilesAsync();
         PumpUntil(() => reload.IsCompleted && !vm.IsLoading);
         reload.GetAwaiter().GetResult();
+    }
+    private static IDisposable AcquireLibraryWriteLock(string root)
+    {
+        // Keep the dispatcher running if a background scan currently owns the lock.
+        var acquisition = LibraryWriteLock.AcquireAsync(root);
+        PumpUntil(() => acquisition.IsCompleted);
+        return acquisition.GetAwaiter().GetResult();
     }
     private static void PumpUntil(Func<bool> condition)
     {

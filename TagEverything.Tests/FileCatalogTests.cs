@@ -68,7 +68,7 @@ public class FileCatalogTests
         await migrator.MigrateAsync("20261106000100_TrackFileAvailability");
         var names = new[] { "archive.tar.gz", "README", ".config", "trailing.", "图像.é", "PHOTO.JPG" };
         for (var i = 0; i < names.Length; i++)
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
+            await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO Files (Id, OriginalName, SavedName, RelativePath, Size, Hash, PHash, IsVideo,
                                    AddedAt, FileCreationTime, FileModificationTime, MetadataJson, IsMissing)
                 VALUES ({i + 1}, {names[i]}, {names[i]}, {names[i]}, 0, {"hash" + i}, 0, 0,

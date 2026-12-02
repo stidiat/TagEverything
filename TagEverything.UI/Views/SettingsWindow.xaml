@@ -26,7 +26,6 @@
             <WrapPanel>
                 <Button x:Name="CheckUpdateButton" Content="检查更新" Click="CheckUpdate_Click" Style="{StaticResource QuietButton}"
                         IsEnabled="{Binding Updates.CanCheck}" Margin="0,0,12,8"/>
-                <TextBlock x:Name="UpdateNotice" Text="{Binding Updates.UpdateNotice}" VerticalAlignment="Center" Margin="0,0,12,8" TextWrapping="Wrap"/>
                 <Button x:Name="DownloadUpdateButton" Content="下载更新" Click="DownloadUpdate_Click"
                         IsEnabled="{Binding Updates.CanDownload}" Margin="0,0,0,8">
                     <Button.Style><Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
@@ -35,6 +34,12 @@
                     </Style></Button.Style>
                 </Button>
             </WrapPanel>
+            <TextBlock x:Name="UpdateNotice" Text="{Binding Updates.UpdateNotice}" Margin="0,0,0,8" TextWrapping="Wrap">
+                <TextBlock.Style><Style TargetType="TextBlock">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers><DataTrigger Binding="{Binding Updates.HasUpdate}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                </Style></TextBlock.Style>
+            </TextBlock>
             <TextBlock x:Name="UpdateStatus" Text="{Binding Updates.Status}" Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap"/>
             <StackPanel Margin="0,8,0,0">
                 <StackPanel.Style><Style TargetType="StackPanel">
@@ -84,7 +89,7 @@
                         Style="{StaticResource QuietButton}" MinWidth="112" IsEnabled="{Binding IsVideoPreviewCountValid}"/>
             </Grid>
             <TextBlock Text="备份与迁移" FontWeight="SemiBold" Margin="0,24,0,8"/>
-            <TextBlock Text="备份包含数据库、标签、预览和相似误报记录；不包含源文件及回收区。请另外保留库文件夹中的实际文件。" Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap"/>
+            <TextBlock Text="备份包含数据库、标签、预览和相似误报记录；不包含源文件及回收站。请另外保留库文件夹中的实际文件。" Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap"/>
             <WrapPanel Margin="0,12,0,8">
                 <Button x:Name="BackupButton" Content="创建备份" Click="Backup_Click" Style="{StaticResource QuietButton}" Margin="0,0,8,8" IsEnabled="{Binding IsVideoPreviewCountValid}"/>
                 <Button x:Name="ExportTagsButton" Content="导出标签清单" Click="ExportTags_Click" Style="{StaticResource QuietButton}" Margin="0,0,8,8" IsEnabled="{Binding IsVideoPreviewCountValid}"/>

@@ -16,6 +16,7 @@ $installerPath = Join-Path $projectRoot "Installer\$installerFileName"
 $checksum = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath (Join-Path $projectRoot 'Installer\SHA256SUMS.txt') -Value "$checksum  $installerFileName" -Encoding ascii
 if ($SmokeTest) {
+    & (Join-Path $PSScriptRoot 'test-runtime-prerequisite.ps1') -CompilerPath $CompilerPath
     $smokeOutput = Join-Path $projectRoot 'artifacts\installer-smoke'
     New-Item -ItemType Directory -Path $smokeOutput -Force | Out-Null
     # Use the same payload/runtime check, without modifying shell associations or global uninstall registration.
