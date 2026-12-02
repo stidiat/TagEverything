@@ -292,6 +292,9 @@
                         <Button Content="取消核对" Command="{Binding CancelScanCommand}" Style="{StaticResource QuietButton}"/>
                     </StackPanel>
                     <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,0,0,12"/>
+                    <Button Command="{Binding OpenLibraryDuplicatesCommand}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0">
+                        <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="ContentDuplicate" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="重复整理"/></StackPanel>
+                    </Button>
                     <Button Command="{Binding OpenRecycleCommand}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0">
                         <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="DeleteOutline" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="回收站"/></StackPanel>
                     </Button>

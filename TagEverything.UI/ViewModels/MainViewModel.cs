@@ -43,7 +43,7 @@ namespace TagEverything.UI.ViewModels
         private CancellationTokenSource? _loadCts;
         private CancellationTokenSource? _refreshCts;
         [ObservableProperty]
-        [NotifyCanExecuteChangedFor(nameof(OpenSettingsCommand), nameof(OpenTagManagerCommand), nameof(OpenRecycleCommand), nameof(RefreshCommand))]
+        [NotifyCanExecuteChangedFor(nameof(OpenSettingsCommand), nameof(OpenTagManagerCommand), nameof(OpenRecycleCommand), nameof(OpenLibraryDuplicatesCommand), nameof(RefreshCommand))]
         private bool _isReconciling;
         [ObservableProperty] private string _scanStatus = string.Empty;
         [ObservableProperty] private double _scanProgress;
@@ -66,7 +66,7 @@ namespace TagEverything.UI.ViewModels
         [ObservableProperty]
         private int _untrackedFilesCount;
         [ObservableProperty]
-        [NotifyCanExecuteChangedFor(nameof(OpenSettingsCommand), nameof(OpenTagManagerCommand), nameof(OpenRecycleCommand), nameof(RefreshCommand))]
+        [NotifyCanExecuteChangedFor(nameof(OpenSettingsCommand), nameof(OpenTagManagerCommand), nameof(OpenRecycleCommand), nameof(OpenLibraryDuplicatesCommand), nameof(RefreshCommand))]
         private bool _isImporting;
         [ObservableProperty]
         private int _failedImportsCount;
@@ -394,6 +394,18 @@ namespace TagEverything.UI.ViewModels
         private async Task OpenRecycleAsync()
         {
             var window = new RecycleWindow { Owner = Application.Current.MainWindow };
+            window.ShowDialog();
+            if (window.Changed)
+            {
+                _monitorService.RequestRefresh();
+                await LoadFilesAsync();
+            }
+        }
+
+        [RelayCommand(CanExecute = nameof(CanOpenSettings))]
+        private async Task OpenLibraryDuplicatesAsync()
+        {
+            var window = new LibraryDuplicatesWindow { Owner = Application.Current.MainWindow };
             window.ShowDialog();
             if (window.Changed)
             {

@@ -135,6 +135,13 @@ internal static partial class Program
             main.Width = 1100; main.Height = 700; main.Show();
             var vm = (MainViewModel)main.DataContext;
             PumpUntil(() => !vm.IsLoading && vm.TotalFiles == 205);
+            if (args.Contains("--duplicates-only"))
+            {
+                CheckLibraryDuplicates(main, vm, root);
+                main.Close();
+                Console.WriteLine("PASS library duplicate organization smoke.");
+                return 0;
+            }
             if (args.Contains("--updates-only"))
             {
                 CheckApplicationUpdates(main);

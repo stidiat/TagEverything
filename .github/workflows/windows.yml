@@ -23,6 +23,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run --project TagEverything.UI.SmokeTests -c Release --no-build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project TagEverything.UI.SmokeTests -c Release --no-build -- --duplicates-only
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Catalog benchmark
         shell: pwsh
         run: dotnet run --project TagEverything.Benchmarks -c Release --no-build -- 10000 artifacts/performance.json
