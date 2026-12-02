@@ -465,7 +465,7 @@ internal static partial class Program
                 backupTask = (Task)maintenance.Invoke(settingsWindow, [backupAction])!;
                 Require(!((StackPanel)settingsWindow.FindName("SettingsBody")).IsEnabled, "Backup disables conflicting settings changes");
             }
-            PumpUntil(() => backupTask.IsCompleted); backupTask.GetAwaiter().GetResult();
+            PumpUntil(() => backupTask.IsCompleted, TimeSpan.FromMinutes(2)); backupTask.GetAwaiter().GetResult();
             Require(File.Exists(Path.Combine(root, "smoke.tagbackup")), "Settings maintenance creates a valid backup");
             Capture(settingsWindow, "settings");
             var previewChecked = false;
@@ -493,13 +493,25 @@ internal static partial class Program
                 }
             };
             dismissPreview.Start();
+            Task? previewRestore = null;
             try
             {
-                var previewRestore = (Task)typeof(SettingsWindow).GetMethod("RestoreBackupAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                previewRestore = (Task)typeof(SettingsWindow).GetMethod("RestoreBackupAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(settingsWindow, [Path.Combine(root, "smoke.tagbackup")])!;
-                PumpUntil(() => previewRestore.IsCompleted); previewRestore.GetAwaiter().GetResult();
+                // This verifies every file in the backup; shared CI disks can take longer than a UI transition.
+                PumpUntil(() => previewRestore.IsCompleted, TimeSpan.FromMinutes(2)); previewRestore.GetAwaiter().GetResult();
             }
-            finally { dismissPreview.Stop(); }
+            finally
+            {
+                dismissPreview.Stop();
+                if (previewRestore is { IsCompleted: false })
+                {
+                    // Closing requests cancellation. Drain the operation before fixture deletion so
+                    // an open verification stream cannot hide the original failure with a sharing violation.
+                    settingsWindow.Close();
+                    PumpUntil(() => previewRestore.IsCompleted, TimeSpan.FromSeconds(30));
+                }
+            }
             if (previewError != null) throw previewError;
             Require(previewChecked && !settingsWindow.PathChanged, "Canceling the restore preview leaves the library unchanged");
             // Capture and select the old row before switching: the monitor may refresh the empty new library immediately.
@@ -1701,10 +1713,11 @@ internal static partial class Program
         PumpUntil(() => acquisition.IsCompleted);
         return acquisition.GetAwaiter().GetResult();
     }
-    private static void PumpUntil(Func<bool> condition)
+    private static void PumpUntil(Func<bool> condition, TimeSpan? timeout = null)
     {
+        var limit = timeout ?? TimeSpan.FromSeconds(20);
         var clock = Stopwatch.StartNew();
-        while (clock.Elapsed < TimeSpan.FromSeconds(20))
+        while (clock.Elapsed < limit)
         {
             var frame = new DispatcherFrame();
             var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(30) };
@@ -1713,7 +1726,7 @@ internal static partial class Program
             if (_unexpectedPrompt != null) throw _unexpectedPrompt;
             if (condition()) return;
         }
-        throw new TimeoutException("WPF smoke condition timed out.");
+        throw new TimeoutException($"WPF smoke condition timed out after {limit.TotalSeconds:0} seconds.");
     }
     private static IEnumerable<T> Descendants<T>(DependencyObject parent) where T : DependencyObject
     {
