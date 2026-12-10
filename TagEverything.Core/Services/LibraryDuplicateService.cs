@@ -29,7 +29,8 @@ public sealed class LibraryDuplicateService
                 Id = f.Id, OriginalName = f.OriginalName, SavedName = f.SavedName, RelativePath = f.RelativePath,
                 Hash = f.Hash, Size = f.Size, FileIdentity = f.FileIdentity, PHash = f.PHash, IsVideo = f.IsVideo,
                 MetadataJson = f.MetadataJson, AddedAt = f.AddedAt,
-                FileCreationTime = f.FileCreationTime, FileModificationTime = f.FileModificationTime
+                FileCreationTime = f.FileCreationTime, FileModificationTime = f.FileModificationTime,
+                Tags = f.Tags.ToList()
             }).ToListAsync(token);
         var exact = files.Where(f => !string.IsNullOrWhiteSpace(f.Hash)).GroupBy(f => f.Hash, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => new LibraryDuplicateGroup(true, g.ToList())).ToList();

@@ -43,6 +43,24 @@ public class FileSearchTests
     }
 
     [Fact]
+    public async Task Search_CombinesMissingAndUntaggedWithTheOtherFilters()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = await CreateLibraryAsync(connection);
+        db.Files.AddRange(
+            new FileRecord { OriginalName = "lost.txt", IsMissing = true },
+            new FileRecord { OriginalName = "lost.pdf", IsMissing = true },
+            new FileRecord { OriginalName = "lost-tagged.txt", IsMissing = true, Tags = { new Tag { Name = "known" } } });
+        await db.SaveChangesAsync();
+
+        var filters = new FileSearchOptions(Extension: "txt", OnlyMissing: true, OnlyUntagged: true);
+        var results = await FileSearchService.ApplyFilters(db.Files, "lost", [], filters).ToListAsync();
+        Assert.Equal("lost.txt", Assert.Single(results).OriginalName);
+        Assert.Empty(await FileSearchService.ApplyFilters(db.Files, null, ["known"], filters).ToListAsync());
+    }
+
+    [Fact]
     public async Task Search_EmptyFiltersReturnAllFiles_AndHonorCancellation()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

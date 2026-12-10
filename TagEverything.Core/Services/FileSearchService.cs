@@ -19,6 +19,8 @@ public static class FileSearchService
             if (options.MaximumBytes is long max) query = query.Where(f => f.Size <= max);
             if (options.CreatedFromUtc is DateTime from) query = query.Where(f => f.FileCreationTime >= from);
             if (options.CreatedBeforeUtc is DateTime before) query = query.Where(f => f.FileCreationTime < before);
+            if (options.OnlyUntagged) query = query.Where(f => !f.Tags.Any());
+            if (options.OnlyMissing) query = query.Where(f => f.IsMissing);
         }
         foreach (var tag in selectedTags.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.OrdinalIgnoreCase))
         {

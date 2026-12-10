@@ -43,7 +43,7 @@ public partial class LibraryDuplicatesWindow : Window
 
     private void SetBusy(bool busy, bool scanning = false)
     {
-        ScanButton.IsEnabled = KindFilter.IsEnabled = GroupList.IsEnabled = FileList.IsEnabled = !busy;
+        ScanButton.IsEnabled = KindFilter.IsEnabled = GroupList.IsEnabled = FileList.IsEnabled = FileTable.IsEnabled = !busy;
         CancelButton.IsEnabled = busy && scanning;
         ScanProgress.Visibility = scanning ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelection();
@@ -104,38 +104,78 @@ public partial class LibraryDuplicatesWindow : Window
     {
         if (FileList == null) return;
         if (FileList.ItemsSource is IEnumerable<DuplicateFileView> previous)
-            foreach (var item in previous) item.Record.IsSelected = false;
+            foreach (var item in previous)
+            {
+                item.Record.PropertyChanged -= Record_PropertyChanged;
+                item.Record.IsSelected = false;
+            }
         var group = GroupList.SelectedItem as LibraryDuplicateGroup;
-        FileList.ItemsSource = group?.Files.Select(f => new DuplicateFileView(f)).ToList();
+        var files = group?.Files.Select(f => new DuplicateFileView(f)).ToList() ?? [];
+        foreach (var item in files) item.Record.PropertyChanged += Record_PropertyChanged;
+        FileList.ItemsSource = files;
         GroupHint.Text = group == null ? "选择左侧分组查看文件。" : group.IsExact
-            ? "本组文件的 SHA-256 相同。请核对名称、路径等信息后，勾选需要移入回收站的副本。"
+            ? "本组文件的 SHA-256 相同。勾选副本后，可以仅回收，也可以合并标签后再回收。"
             : "本组由画面相似关系关联，成员之间不保证两两相似。请逐项核对；勾选两个不同内容的文件可标记该对为误报。";
         UpdateSelection();
     }
     private List<FileRecord> Selected() => FileList.Items.Cast<DuplicateFileView>().Select(v => v.Record).Where(f => f.IsSelected).ToList();
-    private void Selection_Changed(object sender, RoutedEventArgs e) => UpdateSelection();
+    private void Record_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(FileRecord.IsSelected)) UpdateSelection();
+    }
     private void UpdateSelection()
     {
-        if (DeleteButton == null || FileList == null) return;
+        if (RecycleButton == null || FileList == null || KeeperFile == null) return;
         var selected = Selected();
-        DeleteButton.IsEnabled = _work == null && selected.Count > 0 && selected.Count < FileList.Items.Count;
+        var exact = GroupList.SelectedItem is LibraryDuplicateGroup { IsExact: true };
+        var canDelete = selected.Count > 0 && selected.Count < FileList.Items.Count;
+        KeeperPanel.Visibility = exact && canDelete ? Visibility.Visible : Visibility.Collapsed;
+        KeeperFile.IsEnabled = _work == null;
+        var candidates = exact && canDelete
+            ? FileList.Items.Cast<DuplicateFileView>().Select(v => v.Record).Where(f => !f.IsSelected).ToList()
+            : [];
+        if (KeeperFile.ItemsSource is not IEnumerable<FileRecord> previous || !previous.SequenceEqual(candidates))
+        {
+            var previousKeeper = KeeperFile.SelectedItem as FileRecord;
+            KeeperFile.ItemsSource = candidates;
+            KeeperFile.SelectedItem = candidates.FirstOrDefault(f => f.Id == previousKeeper?.Id) ?? candidates.FirstOrDefault();
+        }
+        MergeButton.Visibility = exact ? Visibility.Visible : Visibility.Collapsed;
+        MergeButton.IsEnabled = exact && _work == null && canDelete;
+        RecycleButton.IsEnabled = _work == null && canDelete;
+        RecycleButton.Content = exact ? "仅回收副本" : "将选中文件移入回收站";
         DismissButton.IsEnabled = _work == null && GroupList.SelectedItem is LibraryDuplicateGroup { IsExact: false } &&
             selected.Count == 2 && !string.IsNullOrWhiteSpace(selected[0].Hash) && !string.IsNullOrWhiteSpace(selected[1].Hash) && selected[0].Hash != selected[1].Hash;
         SelectionText.Text = selected.Count == 0 ? "未选中文件。每组至少保留一个文件。" : $"已选 {selected.Count} 个文件，共 {new Converters.FileSizeConverter().Convert(selected.Sum(f => f.Size), typeof(string), null!, System.Globalization.CultureInfo.CurrentCulture)}。每组至少保留一个文件。";
     }
 
-    private async void Delete_Click(object sender, RoutedEventArgs e)
+    private async void Recycle_Click(object sender, RoutedEventArgs e) => await RecycleSelectedAsync(mergeTags: false);
+    private async void Merge_Click(object sender, RoutedEventArgs e) => await RecycleSelectedAsync(mergeTags: true);
+
+    private async Task RecycleSelectedAsync(bool mergeTags)
     {
         if (_work != null) return;
         var selected = Selected();
         if (selected.Count == 0 || selected.Count >= FileList.Items.Count) return;
-        if (!PromptWindow.ConfirmDelete($"以下 {selected.Count} 个文件将移入回收站，文件和标签保留 30 天：\n" +
-            string.Join("\n", selected.Take(10).Select(f => f.RelativePath)) + (selected.Count > 10 ? "\n…" : ""), "确认整理文件", "移入回收站")) return;
+        var exact = GroupList.SelectedItem is LibraryDuplicateGroup { IsExact: true };
+        var keeper = mergeTags ? KeeperFile.SelectedItem as FileRecord : null;
+        if (mergeTags && (!exact || keeper == null)) return;
+        var message = $"以下 {selected.Count} 个文件将移入回收站，文件和原有标签保留 30 天。\n" +
+            string.Join("\n", selected.Take(10).Select(f => f.RelativePath)) + (selected.Count > 10 ? "\n…" : "");
+        if (keeper != null)
+        {
+            var tags = selected.Append(keeper).SelectMany(f => f.Tags).Select(t => t.Name)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            message = $"保留文件：{keeper.RelativePath}\n合并后标签：{(tags.Count == 0 ? "无" : string.Join("、", tags))}\n\n" + message;
+        }
+        var action = mergeTags ? "合并并移入回收站" : exact ? "仅回收副本" : "移入回收站";
+        if (!PromptWindow.ConfirmDelete(message, "确认整理文件", action, this)) return;
         await RunActionAsync(async token =>
         {
-            await _operations.DeleteAsync(_root, selected, token);
+            if (keeper == null) await _operations.DeleteAsync(_root, selected, token);
+            else await _operations.ConsolidateDuplicatesAsync(_root, keeper, selected, token);
             Changed = true;
-        }, $"已将 {selected.Count} 个文件移入回收站。");
+        }, keeper == null ? $"已将 {selected.Count} 个文件移入回收站。" : $"已合并标签，将 {selected.Count} 个副本移入回收站。");
     }
     private async void Dismiss_Click(object sender, RoutedEventArgs e)
     {

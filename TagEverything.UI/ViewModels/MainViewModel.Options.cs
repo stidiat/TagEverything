@@ -18,6 +18,34 @@ public partial class MainViewModel
     [ObservableProperty] private DateTime? _createdFrom;
     [ObservableProperty] private DateTime? _createdThrough;
     [ObservableProperty] private string _filterError = "";
+    [ObservableProperty] private int _untaggedCount;
+    [ObservableProperty] private int _missingCount;
+    public bool OnlyUntagged => _advancedFilters.OnlyUntagged;
+    public bool OnlyMissing => _advancedFilters.OnlyMissing;
+
+    private void SetFilters(FileSearchOptions filters)
+    {
+        _advancedFilters = filters;
+        OnPropertyChanged(nameof(OnlyUntagged));
+        OnPropertyChanged(nameof(OnlyMissing));
+        OnPropertyChanged(nameof(HasFilters));
+    }
+
+    [RelayCommand]
+    private async Task ToggleUntaggedAsync()
+    {
+        SetFilters(_advancedFilters with { OnlyUntagged = !OnlyUntagged });
+        CurrentPage = 1;
+        await LoadFilesAsync();
+    }
+
+    [RelayCommand]
+    private async Task ToggleMissingAsync()
+    {
+        SetFilters(_advancedFilters with { OnlyMissing = !OnlyMissing });
+        CurrentPage = 1;
+        await LoadFilesAsync();
+    }
 
     private void UpdateAvailableExtensions(IReadOnlyList<string> extensions)
     {
@@ -39,9 +67,9 @@ public partial class MainViewModel
         { FilterError = "范围起点不能大于终点。"; return; }
         var extension = ExtensionFilter.Trim();
         DateTime? before = CreatedThrough is DateTime through && through.Date < DateTime.MaxValue.Date ? through.Date.AddDays(1).ToUniversalTime() : null;
-        _advancedFilters = new(extension is "" or "全部类型" ? null : extension == "无扩展名" ? "" : extension.TrimStart('.'),
-            minimum, maximum, CreatedFrom?.Date.ToUniversalTime(), before);
-        FilterError = ""; OnPropertyChanged(nameof(HasFilters)); CurrentPage = 1; await LoadFilesAsync();
+        SetFilters(new(extension is "" or "全部类型" ? null : extension == "无扩展名" ? "" : extension.TrimStart('.'),
+            minimum, maximum, CreatedFrom?.Date.ToUniversalTime(), before, OnlyUntagged, OnlyMissing));
+        FilterError = ""; CurrentPage = 1; await LoadFilesAsync();
     }
     private static bool TrySize(string text, out long? bytes)
     {

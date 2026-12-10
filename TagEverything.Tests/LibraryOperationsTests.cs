@@ -90,6 +90,45 @@ public class LibraryOperationsTests
     }
 
     [Fact]
+    public async Task ConsolidatingDuplicates_MergesTagsAndKeepsOriginalTagsInRecycle()
+    {
+        await using var library = new TestLibrary();
+        await library.InitializeAsync();
+        var source = await library.SourceAsync();
+        var keeper = await library.Operations.ImportAsync(library.Root, source, ["keeper", "shared"]);
+        var copy = await library.Operations.ImportAsync(library.Root, source, ["copy", "shared"]);
+        await library.Operations.ConsolidateDuplicatesAsync(library.Root, keeper, [copy]);
+
+        var recycled = Assert.Single((await library.Operations.ListDeletedFilesPageAsync(library.Root)).Files);
+        Assert.Equal(copy.Id, recycled.RecordId);
+        await library.Operations.RestoreDeletedFilesAsync(library.Root, recycled.BatchId, [recycled.RecordId]);
+        await using var db = library.Open();
+        var files = await db.Files.Include(f => f.Tags).ToListAsync();
+        Assert.Equal(new[] { "copy", "keeper", "shared" }, files.Single(f => f.RelativePath == keeper.RelativePath).Tags.Select(t => t.Name).Order());
+        Assert.Equal(new[] { "copy", "shared" }, files.Single(f => f.RelativePath == copy.RelativePath).Tags.Select(t => t.Name).Order());
+    }
+
+    [Fact]
+    public async Task ConsolidatingDuplicates_RollsBackStagedFilesIfTheTagWriteFails()
+    {
+        await using var library = new TestLibrary();
+        await library.InitializeAsync();
+        var source = await library.SourceAsync();
+        var keeper = await library.Operations.ImportAsync(library.Root, source, ["keeper"]);
+        var copy = await library.Operations.ImportAsync(library.Root, source, ["copy"]);
+        var operations = new LibraryOperationsService(root => new FailingSaveContext(root));
+
+        await Assert.ThrowsAsync<IOException>(() => operations.ConsolidateDuplicatesAsync(library.Root, keeper, [copy]));
+
+        Assert.True(File.Exists(Path.Combine(library.Root, copy.RelativePath)));
+        Assert.Empty((await library.Operations.ListDeletedFilesPageAsync(library.Root)).Files);
+        await using var db = library.Open();
+        Assert.Equal(2, await db.Files.CountAsync());
+        var record = await db.Files.Include(f => f.Tags).SingleAsync(f => f.Id == keeper.Id);
+        Assert.Equal("keeper", Assert.Single(record.Tags).Name);
+    }
+
+    [Fact]
     public async Task ImportFailure_PreservesSourceAndRecoversCopiedFile()
     {
         await using var library = new TestLibrary(); await library.InitializeAsync();

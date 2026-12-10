@@ -108,7 +108,20 @@ public sealed partial class LibraryOperationsService
         }
     }
 
-    public async Task DeleteAsync(string root, IReadOnlyCollection<FileRecord> records, CancellationToken token = default)
+    public Task DeleteAsync(string root, IReadOnlyCollection<FileRecord> records, CancellationToken token = default) =>
+        DeleteCoreAsync(root, records, null, token);
+
+    public Task ConsolidateDuplicatesAsync(string root, FileRecord keeper, IReadOnlyCollection<FileRecord> copies,
+        CancellationToken token = default)
+    {
+        if (keeper.IsMissing || string.IsNullOrWhiteSpace(keeper.Hash) ||
+            copies.Any(f => f.Id == keeper.Id || f.IsMissing || f.Hash != keeper.Hash))
+            throw new IOException("只能合并内容完全相同的可用文件，且保留文件不能移入回收站。");
+        return DeleteCoreAsync(root, copies, keeper, token);
+    }
+
+    private async Task DeleteCoreAsync(string root, IReadOnlyCollection<FileRecord> records, FileRecord? keeper,
+        CancellationToken token)
     {
         if (records.Count == 0) return;
         using var lease = await LibraryWriteLock.AcquireAsync(root, token);
@@ -133,6 +146,17 @@ public sealed partial class LibraryOperationsService
         var trash = LibraryPaths.Internal(root, ".trash");
         using var trashDirectory = LibraryPaths.HoldDirectory(root, trash, create: true);
         var deletedRecords = await db.Files.AsNoTracking().Include(f => f.Tags).Where(f => ids.Contains(f.Id)).ToListAsync(token);
+        var retained = keeper == null ? null : await db.Files.Include(f => f.Tags).SingleOrDefaultAsync(f => f.Id == keeper.Id, token);
+        if (keeper != null && (retained == null || retained.IsMissing || retained.Hash != keeper.Hash ||
+            retained.RelativePath != keeper.RelativePath || retained.FileIdentity != keeper.FileIdentity ||
+            retained.FileModificationTime != keeper.FileModificationTime || retained.Size != keeper.Size))
+            throw ChangedFile();
+        if (retained != null)
+        {
+            var expectedTags = records.Append(keeper!).SelectMany(f => f.Tags).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+            var actualTags = deletedRecords.Append(retained).SelectMany(f => f.Tags).Select(t => t.Name);
+            if (!expectedTags.SetEquals(actualTags)) throw new IOException("标签已变化，请重新核对合并结果。");
+        }
         var snapshots = deletedRecords.Select(f =>
         {
             var tags = f.Tags.Select(t => t.Name).ToList();
@@ -159,7 +183,21 @@ public sealed partial class LibraryOperationsService
                 token.ThrowIfCancellationRequested();
                 WindowsFiles.Move(input, source, StagedPath(root, item, "delete"));
             }
+            // Open the keeper after staging so a copy can be a hard link to the same file.
+            var keeperPath = retained == null ? null : LibraryPaths.Resolve(root, retained.RelativePath, contentOnly: true);
+            using var keeperDirectory = keeperPath == null ? null : LibraryPaths.HoldDirectory(root, Path.GetDirectoryName(keeperPath)!);
+            using var keeperStream = keeperPath == null ? null : WindowsFiles.OpenRead(keeperPath);
+            if (retained != null && keeperStream != null &&
+                (keeperStream.Length != retained.Size || File.GetLastWriteTimeUtc(keeperStream.SafeFileHandle) != retained.FileModificationTime ||
+                (retained.FileIdentity != null && WindowsFiles.Identity(keeperStream.SafeFileHandle) != retained.FileIdentity) ||
+                await HashService.CalculateSha256Async(keeperStream, token) != retained.Hash))
+                throw ChangedFile();
             await using var transaction = await db.Database.BeginTransactionAsync(token);
+            if (retained != null)
+            {
+                await new TagService().ApplyAsync(db, [retained], snapshots.SelectMany(r => r.Tags), [], token);
+                await db.SaveChangesAsync(token);
+            }
             await db.Files.Where(f => ids.Contains(f.Id)).ExecuteDeleteAsync(token);
             await db.Tags.Where(t => !t.Files.Any()).ExecuteDeleteAsync(token);
             await transaction.CommitAsync(token);

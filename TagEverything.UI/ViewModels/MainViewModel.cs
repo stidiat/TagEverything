@@ -169,8 +169,8 @@ namespace TagEverything.UI.ViewModels
         private async Task ClearFiltersAsync()
         {
             SearchTags.Clear();
-            _advancedFilters = new(); ExtensionFilter = "全部类型"; MinimumSizeMb = MaximumSizeMb = "";
-            CreatedFrom = CreatedThrough = null; FilterError = ""; OnPropertyChanged(nameof(HasFilters));
+            SetFilters(new()); ExtensionFilter = "全部类型"; MinimumSizeMb = MaximumSizeMb = "";
+            CreatedFrom = CreatedThrough = null; FilterError = "";
             SearchQuery = string.Empty;
             _searchCts?.Cancel();
             CurrentPage = 1;
@@ -275,6 +275,9 @@ namespace TagEverything.UI.ViewModels
 
                 var extensions = await _extensionSummaries.ReadAsync(root, token);
                 var summaries = await _tagSummaries.ReadAsync(root, token);
+                var statusCounts = await dbContext.Files.GroupBy(_ => 1)
+                    .Select(g => new { Untagged = g.Count(f => !f.Tags.Any()), Missing = g.Count(f => f.IsMissing) })
+                    .SingleOrDefaultAsync(token);
 
                 var result = await new FileCatalogService().LoadPageAsync(dbContext, searchQuery, selectedTags, requestedPage, PageSize, token,
                     sortField, sortDescending, filters);
@@ -289,6 +292,8 @@ namespace TagEverything.UI.ViewModels
                     if (token.IsCancellationRequested || _disposed) return;
                     UpdateAvailableExtensions(extensions);
                     UpdateAvailableTags(root, summaries);
+                    UntaggedCount = statusCounts?.Untagged ?? 0;
+                    MissingCount = statusCounts?.Missing ?? 0;
 
                     CurrentPage = page;
                     TotalPages = totalPages;
@@ -418,7 +423,37 @@ namespace TagEverything.UI.ViewModels
         private void PreviewFile(FileRecord? record)
         {
             if (record == null) return;
-            new QuickPreviewWindow(record, App.Settings.Current.LibraryPath) { Owner = Application.Current.MainWindow }.ShowDialog();
+            var root = App.Settings.Current.LibraryPath;
+            var files = Files.ToList();
+            var index = files.FindIndex(f => f.Id == record.Id);
+            var view = _loadedView;
+            var window = view != null && index >= 0 && view.Root == root
+                ? CreateResultsPreview(record, view, files, index)
+                : new QuickPreviewWindow(record, root);
+            window.Owner = Application.Current.MainWindow;
+            window.ShowDialog();
+        }
+
+        private QuickPreviewWindow CreateResultsPreview(FileRecord record, CatalogView view, IReadOnlyList<FileRecord> files, int index)
+        {
+            var tags = System.Text.Json.JsonSerializer.Deserialize<string[]>(view.Tags)!;
+            var pages = new Dictionary<int, IReadOnlyList<FileRecord>> { [view.Page] = files };
+            return new QuickPreviewWindow(record, view.Root, (view.Page - 1) * PageSize + index, TotalFiles, async (position, token) =>
+            {
+                var page = position / PageSize + 1;
+                if (!pages.TryGetValue(page, out var records))
+                {
+                    var result = await Task.Run(async () =>
+                    {
+                        await using var db = new LibraryDbContext(view.Root);
+                        return await new FileCatalogService().LoadPageAsync(db, view.Text, tags, page, PageSize, token,
+                            view.Sort, view.Descending, view.Filters);
+                    }, token);
+                    if (result.Page != page) return null;
+                    pages[page] = records = result.Files;
+                }
+                return records.ElementAtOrDefault(position % PageSize);
+            });
         }
 
         [RelayCommand]
@@ -446,6 +481,34 @@ namespace TagEverything.UI.ViewModels
             {
                 PromptWindow.ShowError(ex.Message, "打开失败");
             }
+        }
+
+        private static bool CanRevealFile(FileRecord? record) => record is { IsMissing: false };
+
+        [RelayCommand(CanExecute = nameof(CanRevealFile))]
+        private void RevealFile(FileRecord? record)
+        {
+            if (record == null || record.IsMissing) return;
+            try
+            {
+                var path = _fileManagementService.GetLibraryFilePath(record.RelativePath);
+                if (!File.Exists(path))
+                {
+                    PromptWindow.ShowWarning("文件已不存在。", "无法定位文件");
+                    return;
+                }
+                var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                Process.Start(new ProcessStartInfo(explorer, $"/select,\"{path}\"") { UseShellExecute = false });
+            }
+            catch (Exception ex) { PromptWindow.ShowError(ex.Message, "无法定位文件"); }
+        }
+
+        [RelayCommand]
+        private void CopyFilePath(FileRecord? record)
+        {
+            if (record == null) return;
+            try { Clipboard.SetText(_fileManagementService.GetLibraryFilePath(record.RelativePath)); }
+            catch (Exception ex) { PromptWindow.ShowError(ex.Message, "无法复制路径"); }
         }
 
         private static bool CanRelinkFile(FileRecord? record) => record?.IsMissing == true;

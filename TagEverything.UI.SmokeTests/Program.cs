@@ -142,6 +142,13 @@ internal static partial class Program
                 Console.WriteLine("PASS library duplicate organization smoke.");
                 return 0;
             }
+            if (args.Contains("--folder-import-only"))
+            {
+                CheckFolderImport(main, vm, root);
+                main.Close();
+                Console.WriteLine("PASS folder import: recursive discovery, confirmation and shared tags.");
+                return 0;
+            }
             if (args.Contains("--updates-only"))
             {
                 CheckApplicationUpdates(main);
@@ -156,6 +163,7 @@ internal static partial class Program
             }
             if (args.Contains("--preview-only"))
             {
+                CheckResultsPreview(vm);
                 CheckQuickPreview(main, vm, root);
                 main.Close();
                 return 0;
@@ -174,6 +182,8 @@ internal static partial class Program
                 Console.WriteLine("PASS selection-only smoke.");
                 return 0;
             }
+            CheckStatusFilters(main, vm);
+            CheckResultsPreview(vm);
             CheckTagVirtualization(main, vm, root);
             CheckEditTagSuggestions(main, root);
             Require(vm.AvailableExtensions.SequenceEqual(new[] { "全部类型", "TXT" }),
@@ -320,7 +330,7 @@ internal static partial class Program
             Require(bulkDialog.ShowDialog() == true && !bulkDialog.Options.ReviewEach, "Batch import defaults to shared-tag confirmation");
             confirmBulk.GetAwaiter().GetResult();
             var runImports = typeof(MainWindow).GetMethod("RunImportsAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var bulkImport = (Task)runImports.Invoke(main, [bulkPaths, false, bulkDialog.Options])!;
+            var bulkImport = (Task)runImports.Invoke(main, [bulkPaths, false, bulkDialog.Options, false])!;
             PumpUntil(() => bulkImport.IsCompleted); bulkImport.GetAwaiter().GetResult();
             Require(vm.FailedImportsCount == 1, "Bulk import keeps successful items and reports failed paths");
             File.WriteAllText(bulkPaths[1], "unique bulk retry");
@@ -405,7 +415,7 @@ internal static partial class Program
             File.WriteAllText(canceledPaths[2], "canceled later unique content");
             using (AcquireLibraryWriteLock(root))
             {
-                var canceledImport = (Task)runImports.Invoke(main, [canceledPaths, false, new BatchImportOptions(["cancel-tags"], false)])!;
+                var canceledImport = (Task)runImports.Invoke(main, [canceledPaths, false, new BatchImportOptions(["cancel-tags"], false), false])!;
                 PumpUntil(() => vm.ImportStatus.Contains("cancel-active.txt"));
                 typeof(MainWindow).GetMethod("CancelImport_Click", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(main, [null, new RoutedEventArgs()]);
                 PumpUntil(() => canceledImport.IsCompleted); canceledImport.GetAwaiter().GetResult();
@@ -422,7 +432,7 @@ internal static partial class Program
             var retryPaths = new[] { "retry-first.txt", "retry-second.txt" }.Select(name => Path.Combine(root, "TagEverythingData", name)).ToList();
             for (var i = 0; i < retryPaths.Count; i++)
             {
-                var seed = (Task)runImports.Invoke(main, [new[] { retryPaths[i] }, false, new BatchImportOptions([$"group-{i}"], false)])!;
+                var seed = (Task)runImports.Invoke(main, [new[] { retryPaths[i] }, false, new BatchImportOptions([$"group-{i}"], false), false])!;
                 PumpUntil(() => seed.IsCompleted); seed.GetAwaiter().GetResult();
                 File.WriteAllText(retryPaths[i], "retry group unique " + i);
             }
@@ -642,6 +652,61 @@ internal static partial class Program
         var bitmap = BitmapSource.Create(320, 180, 96, 96, PixelFormats.Bgra32, null, pixels, 320 * 4);
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var output = new MemoryStream(); encoder.Save(output); return output.ToArray();
+    }
+
+    private static void CheckStatusFilters(MainWindow main, MainViewModel vm)
+    {
+        var untagged = (System.Windows.Controls.Primitives.ToggleButton)main.FindName("UntaggedFilterButton");
+        var missing = (System.Windows.Controls.Primitives.ToggleButton)main.FindName("MissingFilterButton");
+        var untaggedCount = (TextBlock)main.FindName("UntaggedFilterCount");
+        var missingCount = (TextBlock)main.FindName("MissingFilterCount");
+        Require(untaggedCount.Text == "205" && missingCount.Text == "0", "Status filters display counts for the whole library");
+        var filter = vm.ToggleMissingCommand.ExecuteAsync(null);
+        PumpUntil(() => filter.IsCompleted && !vm.IsLoading);
+        Require(missing.IsChecked == true && vm.TotalFiles == 0, "Missing filter excludes available files");
+        filter = vm.ToggleUntaggedCommand.ExecuteAsync(null);
+        PumpUntil(() => filter.IsCompleted && !vm.IsLoading);
+        Require(untagged.IsChecked == true && missing.IsChecked == true, "Status filters can be active together");
+        Capture(main, "sidebar-status-filters");
+        filter = vm.ClearFiltersCommand.ExecuteAsync(null);
+        PumpUntil(() => filter.IsCompleted && !vm.IsLoading);
+        Require(!vm.HasFilters && untagged.IsChecked == false && missing.IsChecked == false && vm.TotalFiles == 205,
+            "Clear filters restores both toggles and the catalog");
+    }
+
+    private static void CheckResultsPreview(MainViewModel vm)
+    {
+        var firstFile = vm.Files[^1];
+        var load = vm.NextPageCommand.ExecuteAsync(null);
+        PumpUntil(() => load.IsCompleted && !vm.IsLoading);
+        var secondFile = vm.Files[0];
+        load = vm.PreviousPageCommand.ExecuteAsync(null);
+        PumpUntil(() => load.IsCompleted && !vm.IsLoading);
+        Exception? failure = null;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+        timer.Tick += (_, _) =>
+        {
+            var preview = Application.Current.Windows.OfType<QuickPreviewWindow>().FirstOrDefault();
+            if (preview == null || preview.FindName("NextFileButton") is not Button { IsEnabled: true } next) return;
+            timer.Stop();
+            try
+            {
+                var fileName = (TextBlock)preview.FindName("FileNameText");
+                Require(fileName.Text == firstFile.DisplayName, "Preview begins on the selected result");
+                next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(() => next.IsEnabled && fileName.Text == secondFile.DisplayName);
+                var previous = (Button)preview.FindName("PreviousFileButton");
+                previous.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(() => next.IsEnabled && fileName.Text == firstFile.DisplayName);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { ClosePreviewCompletely(preview); }
+        };
+        timer.Start();
+        try { vm.PreviewFileCommand.Execute(vm.Files.Single(f => f.Id == firstFile.Id)); }
+        finally { timer.Stop(); }
+        if (failure != null) throw failure;
+        Require(vm.CurrentPage == 1, "Preview navigation keeps the catalog's current page");
     }
 
     private static void CheckQuickPreview(MainWindow main, MainViewModel vm, string root)
@@ -1315,7 +1380,7 @@ internal static partial class Program
             Require(menu.Style == application.FindResource("FileContextMenu"), "File menu uses the shared popup style");
             var items = menu.Items.Cast<MenuItem>().Where(item => item.IsVisible).ToList();
             var expectedOrder = target is ListBox ? new[] { "编辑标签", "删除文件" }
-                : new[] { "预览", "打开", "编辑标签", "重新关联文件", "删除文件" };
+                : new[] { "预览", "打开", "在资源管理器中显示", "复制路径", "编辑标签", "重新关联文件", "删除文件" };
             Require(items.Select(item => item.Header?.ToString()).SequenceEqual(expectedOrder), "Main file menus use the requested action order");
             Require(menu.ActualWidth < 200, $"File menus have a narrower layout ({menu.ActualWidth:0} DIPs)");
             Require(items.Count(item => Equals(item.Header, "预览")) == (target is ListBox ? 0 : 1),

@@ -60,10 +60,17 @@
     </Window.Resources>
     <Grid Margin="24">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <StackPanel Margin="0,0,0,16">
-            <TextBlock x:Name="FileNameText" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-            <TextBlock x:Name="PreviewHint" Text="总览 · 点击任意一张查看大图 · Esc 关闭" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"/>
-        </StackPanel>
+        <DockPanel Margin="0,0,0,16">
+            <StackPanel x:Name="FileNavigation" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed" Margin="12,0,0,0">
+                <Button x:Name="PreviousFileButton" Content="上个文件" Click="PreviousFile_Click" Style="{StaticResource QuietButton}" ToolTip="上个文件（Ctrl + ←）"/>
+                <TextBlock x:Name="FilePositionText" VerticalAlignment="Center" Margin="8,0" Foreground="{StaticResource MutedBrush}"/>
+                <Button x:Name="NextFileButton" Content="下个文件" Click="NextFile_Click" Style="{StaticResource QuietButton}" ToolTip="下个文件（Ctrl + →）"/>
+            </StackPanel>
+            <StackPanel>
+                <TextBlock x:Name="FileNameText" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="PreviewHint" Text="总览 · 点击任意一张查看大图 · Esc 关闭" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+        </DockPanel>
         <Grid x:Name="OverviewPanel" Grid.Row="1">
             <ListBox x:Name="OverviewImages" Background="Transparent" BorderThickness="0" Padding="0" SelectionMode="Single"
                      ScrollViewer.CanContentScroll="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"

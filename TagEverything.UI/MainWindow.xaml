@@ -35,6 +35,40 @@
         <Style x:Key="TagSuggestionItemStyle" TargetType="ListBoxItem" BasedOn="{StaticResource TagListItemStyle}">
             <Setter Property="HorizontalContentAlignment" Value="Left"/>
         </Style>
+        <Style x:Key="SidebarFilterRow" TargetType="ToggleButton">
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="RowSurface" Background="{TemplateBinding Background}"
+                                CornerRadius="8" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="RowSurface" Property="Background" Value="{StaticResource AccentSurfaceBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="RowSurface" Property="Background" Value="#E0E4FA"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="RowSurface" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                <Setter TargetName="RowSurface" Property="BorderThickness" Value="1"/>
+                                <Setter TargetName="RowSurface" Property="Padding" Value="9,0"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="FilterLabel" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
             <Setter Property="FontSize" Value="12"/>
@@ -91,6 +125,7 @@
                     <Button Click="ImportButton_Click" Style="{StaticResource PrimaryButton}">
                         <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Plus" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center"/><TextBlock Text="导入文件" VerticalAlignment="Center"/></StackPanel>
                     </Button>
+                    <Button Content="导入文件夹" Click="ImportFolders_Click" Style="{StaticResource QuietButton}" Margin="8,0,0,0"/>
                 </StackPanel>
                 <Border x:Name="SearchAreaBorder" Grid.Row="1" Grid.ColumnSpan="2" Background="#F5F6FA" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Margin="0,22,0,0" Padding="14,8">
                     <Grid>
@@ -266,7 +301,29 @@
                     <Border Background="#E0E4FA" CornerRadius="8" Padding="12">
                         <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="FolderMultiple" Width="20" Height="20" Foreground="{StaticResource AccentBrush}" Margin="0,0,10,0"/><TextBlock Text="文件库" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/></StackPanel>
                     </Border>
-                    <TextBlock Text="标签索引" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="12,26,0,0"/>
+                    <StackPanel Margin="0,8,0,0">
+                        <ToggleButton x:Name="UntaggedFilterButton" Command="{Binding ToggleUntaggedCommand}"
+                                      IsChecked="{Binding OnlyUntagged, Mode=OneWay}" Style="{StaticResource SidebarFilterRow}"
+                                      AutomationProperties.Name="未打标签">
+                            <DockPanel LastChildFill="True">
+                                <TextBlock x:Name="UntaggedFilterCount" DockPanel.Dock="Right" Text="{Binding UntaggedCount}"
+                                           Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                <materialDesign:PackIcon Kind="TagOffOutline" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="未打标签" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </ToggleButton>
+                        <ToggleButton x:Name="MissingFilterButton" Command="{Binding ToggleMissingCommand}"
+                                      IsChecked="{Binding OnlyMissing, Mode=OneWay}" Style="{StaticResource SidebarFilterRow}"
+                                      AutomationProperties.Name="缺失文件">
+                            <DockPanel LastChildFill="True">
+                                <TextBlock x:Name="MissingFilterCount" DockPanel.Dock="Right" Text="{Binding MissingCount}"
+                                           Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                <materialDesign:PackIcon Kind="FileAlertOutline" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="缺失文件" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </ToggleButton>
+                    </StackPanel>
+                    <TextBlock Text="标签索引" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="12,18,0,0"/>
                 </StackPanel>
                     <ListBox x:Name="TagIndexList" Grid.Row="2" ItemsSource="{Binding AvailableTags}"
                              Style="{x:Null}" BorderThickness="0" Background="Transparent"
@@ -424,6 +481,12 @@
                                                 <materialDesign:PackIcon Kind="OpenInNew" />
                                             </MenuItem.Icon>
                                         </MenuItem>
+                                        <MenuItem Header="在资源管理器中显示" Style="{StaticResource FileMenuItem}" Command="{Binding RevealFileCommand}"
+                                                  CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                  Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}"/>
+                                        <MenuItem Header="复制路径" Style="{StaticResource FileMenuItem}" Command="{Binding CopyFilePathCommand}"
+                                                  CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                  Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}"/>
                                         <MenuItem Header="编辑标签" Style="{StaticResource FileMenuItem}" Command="{Binding EditTagsCommand}" CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                   Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}">
                                             <MenuItem.Icon>
@@ -523,6 +586,10 @@
                                         <materialDesign:PackIcon Kind="OpenInNew" />
                                     </MenuItem.Icon>
                                 </MenuItem>
+                                <MenuItem Header="在资源管理器中显示" Style="{StaticResource FileMenuItem}" Command="{Binding RevealFileCommand}" CommandParameter="{Binding SelectedFile}"
+                                          Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}"/>
+                                <MenuItem Header="复制路径" Style="{StaticResource FileMenuItem}" Command="{Binding CopyFilePathCommand}" CommandParameter="{Binding SelectedFile}"
+                                          Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}"/>
                                 <MenuItem Header="编辑标签" Style="{StaticResource FileMenuItem}" Command="{Binding EditTagsCommand}" CommandParameter="{Binding SelectedFile}"
                                           Visibility="{Binding SelectedFilesCount, Converter={StaticResource SelectionCountToVisibilityConverter}, ConverterParameter='Single'}">
                                     <MenuItem.Icon>
@@ -615,7 +682,7 @@
         <ProgressBar Grid.Row="0" Grid.Column="1" VerticalAlignment="Bottom" Height="3" IsIndeterminate="{Binding IsLoading}" Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}" Foreground="{StaticResource AccentBrush}"/>
         <!-- Drop Overlay -->
         <Border x:Name="DropOverlay" Grid.Row="0" Grid.Column="1" Grid.RowSpan="3" Background="#E64F5ED9" Visibility="Collapsed" IsHitTestVisible="False">
-            <TextBlock Text="松开以导入文件" Foreground="White" FontSize="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <TextBlock Text="松开以导入文件或文件夹" Foreground="White" FontSize="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
     </Grid>
 </Window>

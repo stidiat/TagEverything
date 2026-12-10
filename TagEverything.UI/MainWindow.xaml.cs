@@ -25,7 +25,7 @@ namespace TagEverything.UI
         private readonly DuplicateDetectionService _duplicateDetectionService;
 
         private CancellationTokenSource? _importCts;
-        private readonly Queue<(List<string> Paths, bool Register, BatchImportOptions? Options)> _pendingImports = new();
+        private readonly Queue<(List<string> Paths, bool Register, BatchImportOptions? Options, bool ExpandFolders)> _pendingImports = new();
         private readonly List<ImportQueueFailure> _failedImports = new();
         private bool _closed;
         private bool _isDragging = false;
@@ -192,7 +192,7 @@ namespace TagEverything.UI
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                await RunImportsAsync(files, false);
+                await RunImportsAsync(files, false, expandFolders: files.Any(System.IO.Directory.Exists));
             }
         }
 
@@ -208,6 +208,13 @@ namespace TagEverything.UI
             {
                 await RunImportsAsync(dialog.FileNames, false);
             }
+        }
+
+        private async void ImportFolders_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFolderDialog { Multiselect = true, Title = "选择要导入的文件夹" };
+            if (dialog.ShowDialog(this) == true)
+                await RunImportsAsync(dialog.FolderNames, false, expandFolders: true);
         }
 
         private void MainScrollViewer_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -441,9 +448,9 @@ namespace TagEverything.UI
             }
         }
 
-        private Task RunImportsAsync(IEnumerable<string> paths, bool register, BatchImportOptions? importOptions = null)
+        private Task RunImportsAsync(IEnumerable<string> paths, bool register, BatchImportOptions? options = null, bool expandFolders = false)
         {
-            _pendingImports.Enqueue((paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), register, importOptions));
+            _pendingImports.Enqueue((paths.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), register, options, expandFolders));
             return ProcessImportsAsync();
         }
 
@@ -462,10 +469,24 @@ namespace TagEverything.UI
                 while (_pendingImports.TryDequeue(out var batch))
                 {
                     if (batch.Paths.Count == 0) continue;
-                    var options = batch.Options;
-                    if (options == null && batch.Paths.Count > 1)
+                    FolderImportResult? discovery = null;
+                    if (batch.ExpandFolders)
                     {
-                        var batchWindow = new BatchImportWindow(batch.Paths) { Owner = this };
+                        _viewModel.ImportStatus = "正在扫描文件夹…";
+                        _viewModel.ImportProgress = 0;
+                        discovery = await Task.Run(() => FolderImportDiscovery.Discover(batch.Paths, root, currentRun.Token), currentRun.Token);
+                        currentRun.Token.ThrowIfCancellationRequested();
+                        if (discovery.Paths.Count == 0)
+                        {
+                            PromptWindow.ShowInfo($"未找到可导入的文件。跳过 {discovery.SkippedEntries} 个路径。", "导入文件夹", this);
+                            continue;
+                        }
+                        batch.Paths = discovery.Paths.ToList();
+                    }
+                    var options = batch.Options;
+                    if (options == null && (batch.Paths.Count > 1 || discovery != null))
+                    {
+                        var batchWindow = new BatchImportWindow(batch.Paths, discovery) { Owner = this };
                         if (batchWindow.ShowDialog() != true) continue;
                         options = batchWindow.Options;
                     }
@@ -573,7 +594,7 @@ namespace TagEverything.UI
             var failed = _failedImports.ToList();
             foreach (var group in failed.GroupBy(f => (f.RegisterInPlace, f.ReviewEach, Tags: string.Join("\u001f", f.Tags ?? []))))
                 _pendingImports.Enqueue((group.Select(f => f.Path).ToList(), group.Key.RegisterInPlace,
-                    new BatchImportOptions(group.First().Tags ?? [], group.Key.ReviewEach)));
+                    new BatchImportOptions(group.First().Tags ?? [], group.Key.ReviewEach), false));
             await ProcessImportsAsync();
         }
         private void DeleteSelectedFiles_Click(object sender, RoutedEventArgs e)

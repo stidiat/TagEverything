@@ -18,8 +18,12 @@ namespace TagEverything.UI.Views;
 
 public partial class QuickPreviewWindow : Window
 {
-    private readonly FileRecord _record;
+    private FileRecord _record;
     private readonly string _root;
+    private readonly Func<int, CancellationToken, Task<FileRecord?>>? _findFile;
+    private readonly int _fileCount;
+    private int _filePosition;
+    private bool _loadingFile;
     private readonly CancellationTokenSource _stop = new();
     private Task _loading = Task.CompletedTask;
     private IReadOnlyList<PreviewImage> _images = [];
@@ -70,9 +74,10 @@ public partial class QuickPreviewWindow : Window
         return bitmap;
     }
 
-    public QuickPreviewWindow(FileRecord record, string root)
+    public QuickPreviewWindow(FileRecord record, string root, int filePosition = 0, int fileCount = 0,
+        Func<int, CancellationToken, Task<FileRecord?>>? findFile = null)
     {
-        _record = record; _root = root;
+        _record = record; _root = root; _filePosition = filePosition; _fileCount = fileCount; _findFile = findFile;
         InitializeComponent();
         _navigationHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _navigationHideTimer.Tick += (_, _) =>
@@ -81,14 +86,67 @@ public partial class QuickPreviewWindow : Window
             if (!_pointerInPreviousZone && !_pointerInNextZone)
                 PreviousImageButton.Visibility = NextImageButton.Visibility = Visibility.Hidden;
         };
-        FileNameText.Text = record.OriginalName;
-        FileNameText.ToolTip = record.OriginalName;
-        Title = "预览 · " + record.OriginalName;
+        UpdateFileHeader();
+        FileNavigation.Visibility = _findFile == null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        _loading = LoadImagesAsync(_stop.Token);
+        _loading = LoadFileAsync(_filePosition);
+    }
+
+    private void UpdateFileHeader()
+    {
+        FileNameText.Text = _record.DisplayName;
+        FileNameText.ToolTip = _record.DisplayName;
+        Title = "预览 · " + _record.DisplayName;
+        FilePositionText.Text = $"{_filePosition + 1} / {_fileCount}";
+        PreviousFileButton.IsEnabled = !_loadingFile && _filePosition > 0;
+        NextFileButton.IsEnabled = !_loadingFile && _filePosition + 1 < _fileCount;
+    }
+
+    private void PreviousFile_Click(object sender, RoutedEventArgs e) => NavigateFile(-1);
+    private void NextFile_Click(object sender, RoutedEventArgs e) => NavigateFile(1);
+
+    private void NavigateFile(int step)
+    {
+        var position = _filePosition + step;
+        if (_findFile != null && !_loadingFile && position >= 0 && position < _fileCount)
+            _loading = LoadFileAsync(position);
+    }
+
+    private async Task LoadFileAsync(int position)
+    {
+        var token = _stop.Token;
+        _loadingFile = true;
+        UpdateFileHeader();
+        try
+        {
+            if (position != _filePosition && _findFile != null)
+            {
+                var record = await _findFile(position, token)
+                    ?? throw new IOException("搜索结果已变化，请关闭预览后重新打开。");
+                token.ThrowIfCancellationRequested();
+                _record = record;
+                _filePosition = position;
+                UpdateFileHeader();
+            }
+            _images = [];
+            _index = 0;
+            OverviewImages.ItemsSource = null;
+            ShowOverview();
+            PositionText.Text = "";
+            OverviewMessage.Text = "正在加载预览…";
+            OverviewMessage.Visibility = Visibility.Visible;
+            await LoadImagesAsync(token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) { if (!token.IsCancellationRequested) PromptWindow.ShowError(ex.Message, "无法切换文件", this); }
+        finally
+        {
+            _loadingFile = false;
+            if (!token.IsCancellationRequested) UpdateFileHeader();
+        }
     }
 
     private void ResetNavigationVisibility()
@@ -360,6 +418,12 @@ public partial class QuickPreviewWindow : Window
     }
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_findFile != null && Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.Left or Key.Right)
+        {
+            NavigateFile(e.Key == Key.Left ? -1 : 1);
+            e.Handled = true;
+            return;
+        }
         if (Keyboard.Modifiers != ModifierKeys.None) return;
         if (IsOverview)
         {
