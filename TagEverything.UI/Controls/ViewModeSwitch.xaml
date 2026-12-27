@@ -1,0 +1,66 @@
+<UserControl x:Class="TagEverything.UI.Controls.ViewModeSwitch"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:md="http://materialdesigninxaml.net/winfx/xaml/themes"
+             xmlns:local="clr-namespace:TagEverything.UI.Controls"
+             Focusable="False" VerticalAlignment="Center">
+    <UserControl.Resources>
+        <Style x:Key="Segment" TargetType="Button">
+            <Setter Property="Width" Value="38"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="Surface" CornerRadius="6" Background="{TemplateBinding Background}"/>
+                            <Border x:Name="Overlay" CornerRadius="6" Background="{DynamicResource InkBrush}" Opacity="0"/>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              TextElement.Foreground="{TemplateBinding Foreground}"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Overlay" Property="Opacity" Value="0.08"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Overlay" Property="Opacity" Value="0.16"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="2">
+        <StackPanel Orientation="Horizontal">
+            <Button x:Name="CardViewButton" Click="CardView_Click" ToolTip="卡片视图" AutomationProperties.Name="卡片视图">
+                <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource Segment}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsListView, RelativeSource={RelativeSource AncestorType=local:ViewModeSwitch}}" Value="False">
+                                <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+                <md:PackIcon Kind="ViewGrid" Width="19" Height="19"/>
+            </Button>
+            <Button x:Name="ListViewButton" Click="ListView_Click" ToolTip="列表视图" AutomationProperties.Name="列表视图">
+                <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource Segment}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsListView, RelativeSource={RelativeSource AncestorType=local:ViewModeSwitch}}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+                <md:PackIcon Kind="ViewList" Width="19" Height="19"/>
+            </Button>
+        </StackPanel>
+    </Border>
+</UserControl>

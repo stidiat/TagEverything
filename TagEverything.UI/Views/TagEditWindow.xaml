@@ -53,7 +53,7 @@
 
         <StackPanel Grid.Row="2">
             <TextBlock Text="现有标签 (点击删除):" FontWeight="SemiBold" Margin="0,0,0,8"/>
-            <TextBlock Text="该文件当前没有标签" FontStyle="Italic" Foreground="Gray"
+            <TextBlock Text="该文件当前没有标签" FontStyle="Italic" Foreground="{DynamicResource MutedBrush}"
                        Visibility="{Binding HasExistingTags, Converter={StaticResource InverseBooleanToVisibilityConverter}}"/>
 
             <ScrollViewer VerticalScrollBarVisibility="Auto">

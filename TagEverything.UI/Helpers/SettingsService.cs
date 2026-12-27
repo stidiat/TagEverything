@@ -14,6 +14,8 @@ namespace TagEverything.UI.Helpers
             get => _videoPreviewImageCount;
             set => _videoPreviewImageCount = value > 0 ? value : 1;
         }
+        public bool IsDarkMode { get; set; }
+        public bool IsDetailsOpen { get; set; }
         public bool IsListView { get; set; }
         public TagEverything.Core.Services.FileSortField SortField { get; set; } = TagEverything.Core.Services.FileSortField.AddedAt;
         public bool SortDescending { get; set; } = true;

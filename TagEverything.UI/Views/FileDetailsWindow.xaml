@@ -22,7 +22,7 @@
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <Border Height="148" Background="#EEF1F8" CornerRadius="8" Margin="0,0,0,16">
+                <Border Height="148" Background="{DynamicResource FieldBrush}" CornerRadius="8" Margin="0,0,0,16">
                     <controls:FilePreview Thumbnail="{Binding ImportContext.Thumbnail}" FilePath="{Binding FilePath}"/>
                 </Border>
                 <StackPanel x:Name="MetadataPanel">

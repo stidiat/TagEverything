@@ -3,7 +3,7 @@ using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
+using TagEverything.UI.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using ImageMagick;
@@ -51,8 +51,15 @@ internal static partial class Program
             var groups = (ListBox)window.FindName("GroupList");
             var files = (ListBox)window.FindName("FileList");
             var table = (DataGrid)window.FindName("FileTable");
-            var switchView = (ToggleButton)window.FindName("ViewModeButton");
-            var toggle = (IToggleProvider)new ToggleButtonAutomationPeer(switchView).GetPattern(PatternInterface.Toggle)!;
+            var switchView = (ViewModeSwitch)window.FindName("ViewSwitch");
+            void SelectView(bool list)
+            {
+                var button = (Button)switchView.FindName(list ? "ListViewButton" : "CardViewButton");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Require(switchView.IsListView == list && table.IsVisible == list && files.IsVisible != list,
+                    "Duplicate view follows the selected segment");
+            }
             var scan = (Button)window.FindName("ScanButton");
             var filter = (ComboBox)window.FindName("KindFilter");
             var recycle = (Button)window.FindName("RecycleButton");
@@ -86,7 +93,7 @@ internal static partial class Program
             Require(!recycle.IsEnabled && !merge.IsEnabled && !dismiss.IsEnabled, "Duplicate organization never preselects files for deletion");
             Require(files.Items.Count == 205, "Whole-library scan includes the full catalog beyond its first page");
             window.UpdateLayout();
-            Require(switchView.IsChecked == true && table.IsVisible && !files.IsVisible && table.Items.Count == 205, "Duplicate organization opens in list view");
+            Require(switchView.IsListView && table.IsVisible && !files.IsVisible && table.Items.Count == 205, "Duplicate organization opens in list view");
             Require(Descendants<DataGridRow>(table).Count() is > 0 and < 40, "Duplicate table virtualizes large groups");
             var originalGroup = groups.SelectedItem;
             var listCheck = Descendants<CheckBox>(table).First(c => c.DataContext is DuplicateFileView);
@@ -94,17 +101,16 @@ internal static partial class Program
             ((IToggleProvider)new CheckBoxAutomationPeer(listCheck).GetPattern(PatternInterface.Toggle)!).Toggle();
             Require(listCheck.IsChecked == true && selectedItem.Record.IsSelected && recycle.IsEnabled,
                 $"List checks update the file and its actions (check: {listCheck.IsChecked}, record: {selectedItem.Record.IsSelected}, recycle: {recycle.IsEnabled})");
-            toggle.Toggle();
-            window.UpdateLayout();
+            SelectView(false);
+            SelectView(false);
             Require(files.IsVisible && !table.IsVisible && ReferenceEquals(groups.SelectedItem, originalGroup),
                 "Switching to cards preserves the active group");
             PumpUntil(() => Descendants<CheckBox>(files).Any(c => ReferenceEquals(c.DataContext, selectedItem) && c.IsChecked == true));
             Require(Descendants<CheckBox>(files).Count() < 10, "Duplicate comparison cards are virtualized for large groups");
-            toggle.Toggle();
-            window.UpdateLayout();
+            SelectView(true);
             Require(table.IsVisible && !files.IsVisible && selectedItem.Record.IsSelected && recycle.IsEnabled,
                 "Switching back to the list preserves file checks and available actions");
-            toggle.Toggle();
+            SelectView(false);
             filter.SelectedIndex = 2;
             Require(groups.Items.Count == 1 && files.Items.Count == 4 && !merge.IsVisible, "Visual group includes exact copies and similar content with plain recycling");
             window.UpdateLayout();
@@ -133,8 +139,7 @@ internal static partial class Program
             PumpUntil(() => recycle.IsEnabled && merge.IsEnabled);
             Require(HasFilledTag(files), "Comparison cards show filled, rounded tags with white text");
             Capture(window, "library-duplicates-recycle-options");
-            toggle.Toggle();
-            window.UpdateLayout();
+            SelectView(true);
             PumpUntil(() => Descendants<CheckBox>(table).Any(c => ReferenceEquals(c.DataContext, plainCopy) && c.IsChecked == true));
             Require(HasFilledTag(table), "List view uses the same filled tag style");
             if (Environment.GetCommandLineArgs().Contains("--screenshots"))

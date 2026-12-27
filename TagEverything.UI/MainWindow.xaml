@@ -7,7 +7,7 @@
         xmlns:converters="clr-namespace:TagEverything.UI.Converters"
         xmlns:controls="clr-namespace:TagEverything.UI.Controls"
         mc:Ignorable="d"
-        Title="TagEverything · 文件库" Icon="/TagEverything;component/Assets/TagEverything.ico" Height="820" Width="1280" MinWidth="1080" MinHeight="600" WindowStartupLocation="CenterScreen" Style="{StaticResource WorkspaceWindow}"
+        Title="TagEverything · 文件库" Icon="/TagEverything;component/Assets/TagEverything.ico" Height="820" Width="1280" MinWidth="1080" MinHeight="600" WindowStartupLocation="CenterScreen" Style="{StaticResource WorkspaceWindow}" FontSize="14"
         AllowDrop="True" Drop="Window_Drop"
         PreviewMouseDown="Window_PreviewMouseDown">
     <Window.Resources>
@@ -38,7 +38,7 @@
         <Style x:Key="SidebarFilterRow" TargetType="ToggleButton">
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Padding" Value="10,0"/>
             <Setter Property="Height" Value="38"/>
@@ -53,14 +53,15 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="RowSurface" Property="Background" Value="{StaticResource AccentSurfaceBrush}"/>
+                                <Setter TargetName="RowSurface" Property="Background" Value="{DynamicResource AccentSurfaceBrush}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="RowSurface" Property="Background" Value="#E0E4FA"/>
+                                <Setter TargetName="RowSurface" Property="Background" Value="{DynamicResource AccentSurfaceBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="RowSurface" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                <Setter TargetName="RowSurface" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                                 <Setter TargetName="RowSurface" Property="BorderThickness" Value="1"/>
                                 <Setter TargetName="RowSurface" Property="Padding" Value="9,0"/>
                             </Trigger>
@@ -69,8 +70,16 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="StatusFilterChip" TargetType="Button" BasedOn="{StaticResource MaterialDesignOutlinedButton}">
+            <Setter Property="Height" Value="22"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="7,0"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="materialDesign:ButtonAssist.CornerRadius" Value="11"/>
+        </Style>
         <Style x:Key="FilterLabel" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="Margin" Value="0,0,0,8"/>
         </Style>
@@ -78,7 +87,7 @@
             <Setter Property="Height" Value="40"/>
             <Setter Property="Padding" Value="12,0"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Background" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="materialDesign:TextFieldAssist.TextFieldCornerRadius" Value="8"/>
         </Style>
@@ -86,7 +95,7 @@
             <Setter Property="Height" Value="40"/>
             <Setter Property="Padding" Value="12,0"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Background" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="materialDesign:TextFieldAssist.TextFieldCornerRadius" Value="8"/>
         </Style>
@@ -94,47 +103,171 @@
             <Setter Property="Height" Value="40"/>
             <Setter Property="Padding" Value="10,0"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Background" Value="White"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="materialDesign:TextFieldAssist.TextFieldCornerRadius" Value="8"/>
         </Style>
+        <Style x:Key="Tool" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+            <Setter Property="Width" Value="38"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,0,10,0"/>
+        </Style>
+        <Style x:Key="SideAction" TargetType="Button" BasedOn="{StaticResource MaterialDesignFlatButton}">
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="Padding" Value="12,0"/>
+        </Style>
+        <DataTemplate x:Key="FileTag">
+            <Grid Margin="0,0,5,4" ToolTip="{Binding Name}">
+                <Border Background="{Binding Name, Converter={StaticResource TagColorConverter}}" CornerRadius="7" Opacity="0.2"/>
+                <StackPanel Orientation="Horizontal" Margin="7,3">
+                    <Ellipse Fill="{Binding Name, Converter={StaticResource TagColorConverter}}" Width="7" Height="7" Margin="0,0,5,0"/>
+                    <TextBlock Text="{Binding Name}" Foreground="{DynamicResource InkBrush}" FontSize="12" MaxWidth="154" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <Style x:Key="ListValue" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="materialDesign:TextBlockAssist.AutoToolTip" Value="True"/>
+        </Style>
+        <Style x:Key="FileTags" TargetType="ItemsControl">
+            <Setter Property="ItemTemplate" Value="{StaticResource FileTag}"/>
+            <Setter Property="ItemsPanel">
+                <Setter.Value><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
     <Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="218"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="214"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Column="1" Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="28,24">
+        <Border Grid.Column="1" Grid.ColumnSpan="2" Background="{DynamicResource WorkspaceBrush}" Padding="24,18,24,10">
             <Grid>
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel>
-                    <TextBlock Text="我的文件库" FontSize="26" FontWeight="SemiBold"/>
-                    <TextBlock Text="让每一份收藏，都有迹可循。" Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0"/>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Command="{Binding ClearFiltersCommand}" Content="清空筛选" Style="{StaticResource QuietButton}" Margin="0,0,10,0" Visibility="{Binding HasFilters, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                    <Button Command="{Binding RefreshCommand}" Style="{StaticResource QuietButton}" ToolTip="刷新文件列表" AutomationProperties.Name="刷新文件列表" Margin="0,0,10,0" Padding="10,0"><materialDesign:PackIcon Kind="Refresh" Width="18" Height="18"/></Button>
-                    <ToggleButton IsChecked="{Binding IsListView}" Style="{StaticResource MaterialDesignActionToggleButton}" Margin="0,0,12,0" ToolTip="切换卡片 / 列表视图" AutomationProperties.Name="切换文件视图">
-                        <materialDesign:PackIcon Kind="ViewGrid" Width="22" Height="22"/>
-                        <materialDesign:ToggleButtonAssist.OnContent><materialDesign:PackIcon Kind="ViewList" Width="22" Height="22"/></materialDesign:ToggleButtonAssist.OnContent>
-                    </ToggleButton>
-                    <Button Click="ImportButton_Click" Style="{StaticResource PrimaryButton}">
-                        <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Plus" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center"/><TextBlock Text="导入文件" VerticalAlignment="Center"/></StackPanel>
+                <DockPanel LastChildFill="False">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <materialDesign:PackIcon Kind="FolderOutline" Width="26" Height="26" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <TextBlock Text="文件库" FontSize="23" FontWeight="SemiBold"/>
+                    </StackPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Command="{Binding RefreshCommand}" Style="{StaticResource Tool}" ToolTip="刷新文件列表" AutomationProperties.Name="刷新文件列表">
+                            <materialDesign:PackIcon Kind="Refresh" Width="19" Height="19"/>
+                        </Button>
+                        <controls:ViewModeSwitch x:Name="ViewSwitch" IsListView="{Binding IsListView, Mode=TwoWay}" Margin="0,0,10,0"/>
+                        <Button x:Name="SortButton" Style="{StaticResource QuietButton}" Padding="12,0" Height="36" Click="ShowMenu_Click" Margin="0,0,10,0" ToolTip="排序" AutomationProperties.Name="排序">
+                            <Button.ContextMenu>
+                                <ContextMenu Style="{StaticResource FileContextMenu}">
+                                    <MenuItem Header="入库时间" Style="{StaticResource FileMenuItem}" Tag="AddedAt" Click="Sort_Click"/>
+                                    <MenuItem Header="文件名" Style="{StaticResource FileMenuItem}" Tag="Name" Click="Sort_Click"/>
+                                    <MenuItem Header="大小" Style="{StaticResource FileMenuItem}" Tag="Size" Click="Sort_Click"/>
+                                    <MenuItem Header="文件类型" Style="{StaticResource FileMenuItem}" Tag="FileType" Click="Sort_Click"/>
+                                    <MenuItem Header="创建时间" Style="{StaticResource FileMenuItem}" Tag="CreationTime" Click="Sort_Click"/>
+                                    <Separator/>
+                                    <MenuItem Header="升序" Style="{StaticResource FileMenuItem}" Tag="Ascending" Click="Sort_Click"/>
+                                    <MenuItem Header="降序" Style="{StaticResource FileMenuItem}" Tag="Descending" Click="Sort_Click"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding SortLabel}" VerticalAlignment="Center"/>
+                                <materialDesign:PackIcon Margin="5,0,0,0" VerticalAlignment="Center">
+                                    <materialDesign:PackIcon.Style>
+                                        <Style TargetType="materialDesign:PackIcon">
+                                            <Setter Property="Kind" Value="ArrowUp"/>
+                                            <Style.Triggers><DataTrigger Binding="{Binding SortDescending}" Value="True"><Setter Property="Kind" Value="ArrowDown"/></DataTrigger></Style.Triggers>
+                                        </Style>
+                                    </materialDesign:PackIcon.Style>
+                                </materialDesign:PackIcon>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="DetailsButton" Command="{Binding ToggleDetailsCommand}" ToolTip="显示或隐藏文件详情" AutomationProperties.Name="文件详情">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource Tool}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsDetailsOpen}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource AccentSurfaceBrush}"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <materialDesign:PackIcon Kind="PageLayoutSidebarRight" Width="19" Height="19"/>
+                        </Button>
+                        <Button x:Name="ThemeButton" Style="{StaticResource Tool}" Command="{Binding ToggleThemeCommand}"
+                                ToolTip="切换浅色 / 深色模式" AutomationProperties.Name="切换浅色或深色模式">
+                            <materialDesign:PackIcon Width="19" Height="19">
+                                <materialDesign:PackIcon.Style>
+                                    <Style TargetType="materialDesign:PackIcon">
+                                        <Setter Property="Kind" Value="WeatherNight"/>
+                                        <Style.Triggers><DataTrigger Binding="{Binding IsDarkMode}" Value="True"><Setter Property="Kind" Value="WhiteBalanceSunny"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </materialDesign:PackIcon.Style>
+                            </materialDesign:PackIcon>
+                        </Button>
+                        <Button Click="ImportButton_Click" Style="{StaticResource PrimaryButton}" Height="36" Padding="14,0" materialDesign:ButtonAssist.CornerRadius="8,0,0,8">
+                            <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Plus" Width="18" Height="18" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock Text="导入文件"/></StackPanel>
+                        </Button>
+                        <Button Click="ShowMenu_Click" Style="{StaticResource PrimaryButton}" Height="36" Padding="7,0" MinWidth="0" Margin="1,0,0,0"
+                                materialDesign:ButtonAssist.CornerRadius="0,8,8,0" ToolTip="更多导入方式" AutomationProperties.Name="更多导入方式">
+                            <Button.ContextMenu>
+                                <ContextMenu Style="{StaticResource FileContextMenu}">
+                                    <MenuItem Header="导入文件" Style="{StaticResource FileMenuItem}" Click="ImportButton_Click"/>
+                                    <MenuItem Header="导入文件夹" Style="{StaticResource FileMenuItem}" Click="ImportFolders_Click"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                            <materialDesign:PackIcon Kind="ChevronDown"/>
+                        </Button>
+                    </StackPanel>
+                </DockPanel>
+                <DockPanel Grid.Row="1" Margin="0,18,0,0">
+                    <Button DockPanel.Dock="Right" Command="{Binding ClearFiltersCommand}" Content="清空筛选" Style="{StaticResource QuietButton}"
+                            Margin="10,0,0,0" Padding="12,0" Visibility="{Binding HasFilters, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    <Button DockPanel.Dock="Right" Click="ToggleFilters_Click" Style="{StaticResource QuietButton}" Margin="10,0,0,0" Padding="14,0">
+                        <StackPanel Orientation="Horizontal">
+                            <materialDesign:PackIcon Kind="FilterVariant" Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock Text="筛选"/>
+                            <Ellipse Fill="{DynamicResource AccentBrush}" Width="7" Height="7" Margin="6,0,0,0"
+                                     Visibility="{Binding HasAdvancedFilters, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        </StackPanel>
                     </Button>
-                    <Button Content="导入文件夹" Click="ImportFolders_Click" Style="{StaticResource QuietButton}" Margin="8,0,0,0"/>
-                </StackPanel>
-                <Border x:Name="SearchAreaBorder" Grid.Row="1" Grid.ColumnSpan="2" Background="#F5F6FA" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Margin="0,22,0,0" Padding="14,8">
+                    <Border x:Name="SearchAreaBorder" Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="12,6" MinHeight="42">
                     <Grid>
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
 
-                        <ItemsControl Grid.Column="0" MaxWidth="330" ItemsSource="{Binding SearchTags}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <materialDesign:PackIcon Kind="Magnify" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <Button x:Name="UntaggedFilterChip" Style="{StaticResource StatusFilterChip}"
+                                    Visibility="{Binding OnlyUntagged, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    Command="{Binding ToggleUntaggedCommand}" ToolTip="取消未打标签筛选" AutomationProperties.Name="取消未打标签筛选"
+                                    Background="{DynamicResource AccentSurfaceBrush}" Foreground="{DynamicResource AccentBrush}" BorderBrush="{DynamicResource AccentBrush}">
+                                <StackPanel Orientation="Horizontal">
+                                    <materialDesign:PackIcon Kind="TagOffOutline" Width="13" Height="13" VerticalAlignment="Center"/>
+                                    <TextBlock Text="未打标签" Margin="4,0" VerticalAlignment="Center"/>
+                                    <materialDesign:PackIcon Kind="Close" Width="12" Height="12" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="MissingFilterChip" Style="{StaticResource StatusFilterChip}"
+                                    Visibility="{Binding OnlyMissing, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                    Command="{Binding ToggleMissingCommand}" ToolTip="取消缺失文件筛选" AutomationProperties.Name="取消缺失文件筛选"
+                                    Background="{DynamicResource DangerSurfaceBrush}" Foreground="{DynamicResource DangerBrush}" BorderBrush="{DynamicResource DangerBrush}">
+                                <StackPanel Orientation="Horizontal">
+                                    <materialDesign:PackIcon Kind="FileAlertOutline" Width="13" Height="13" VerticalAlignment="Center"/>
+                                    <TextBlock Text="缺失文件" Margin="4,0" VerticalAlignment="Center"/>
+                                    <materialDesign:PackIcon Kind="Close" Width="12" Height="12" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                        <ItemsControl Grid.Column="1" MaxWidth="242" VerticalAlignment="Center" ItemsSource="{Binding SearchTags}">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <WrapPanel VerticalAlignment="Center"/>
@@ -146,7 +279,7 @@
                                             BorderBrush="{Binding Converter={StaticResource TagColorConverter}}" BorderThickness="1"
                                             CornerRadius="10" Margin="0,0,4,0" Padding="6,2">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding}" Foreground="White" VerticalAlignment="Center" FontSize="11"/>
+                                            <TextBlock Text="{Binding}" Foreground="White" VerticalAlignment="Center" FontSize="11" MaxWidth="185" TextTrimming="CharacterEllipsis" ToolTip="{Binding}"/>
                                             <Button Command="{Binding DataContext.RemoveSearchTagCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding}"
                                                     Style="{StaticResource MaterialDesignToolButton}"
@@ -159,12 +292,12 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
-                        <TextBox x:Name="SearchBox" Grid.Column="1"
+                        <TextBox x:Name="SearchBox" Grid.Column="2"
                                  materialDesign:HintAssist.Hint="搜索文件名，或输入 #标签筛选"
                                  materialDesign:TextFieldAssist.UnderlineBrush="Transparent"
                                  BorderThickness="0" Background="Transparent"
                                  Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
-                                 Foreground="Black" CaretBrush="Black"
+                                 Foreground="{DynamicResource InkBrush}" CaretBrush="{DynamicResource InkBrush}"
                                  VerticalAlignment="Center"
                                  TextChanged="SearchBox_TextChanged"
                                  KeyDown="SearchBox_KeyDown"
@@ -175,7 +308,7 @@
                         <Popup x:Name="TagSuggestionsPopup" PlacementTarget="{Binding ElementName=SearchAreaBorder}"
                                Placement="Bottom" StaysOpen="False" AllowsTransparency="True" MaxHeight="300" Width="480"
                                PopupAnimation="Fade">
-                            <Border Background="White" BorderBrush="LightGray" BorderThickness="1" CornerRadius="10" Margin="0,6,0,0" Padding="12">
+                            <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="10" Margin="0,6,0,0" Padding="12">
                                 <Border.Effect>
                                     <DropShadowEffect BlurRadius="10" Opacity="0.2" ShadowDepth="2"/>
                                 </Border.Effect>
@@ -207,42 +340,15 @@
                         </Popup>
                     </Grid>
                 </Border>
-                <Expander x:Name="AdvancedFilters" Grid.Row="2" Grid.ColumnSpan="2" Header="更多筛选" Margin="0,12,0,0"
-                          Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch">
+                </DockPanel>
+                <Expander x:Name="AdvancedFilters" Grid.Row="2" Header="更多筛选" HorizontalContentAlignment="Stretch">
                     <Expander.Template>
                         <ControlTemplate TargetType="Expander">
-                            <Border x:Name="FilterSurface" CornerRadius="12" Background="{TemplateBinding Background}">
-                                <StackPanel>
-                                    <ToggleButton Style="{x:Null}" FocusVisualStyle="{x:Null}" HorizontalAlignment="Stretch"
-                                                  IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
-                                                  Foreground="{StaticResource AccentBrush}" HorizontalContentAlignment="Stretch"
-                                                  AutomationProperties.Name="更多筛选">
-                                        <ToggleButton.Template>
-                                            <ControlTemplate TargetType="ToggleButton">
-                                                <Border x:Name="HeaderSurface" Background="Transparent" CornerRadius="10" Padding="14,10" BorderThickness="1" BorderBrush="Transparent">
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                        <materialDesign:PackIcon Kind="FilterVariant" Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                        <TextBlock Grid.Column="1" Text="{Binding Header, RelativeSource={RelativeSource AncestorType=Expander}}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                                        <materialDesign:PackIcon x:Name="FilterChevron" Grid.Column="2" Kind="ChevronDown" Width="18" Height="18" VerticalAlignment="Center"/>
-                                                    </Grid>
-                                                </Border>
-                                                <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="FilterChevron" Property="Kind" Value="ChevronUp"/></Trigger>
-                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="HeaderSurface" Property="Background" Value="#EFF0F2"/></Trigger>
-                                                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="HeaderSurface" Property="BorderBrush" Value="{StaticResource AccentBrush}"/></Trigger>
-                                                </ControlTemplate.Triggers>
-                                            </ControlTemplate>
-                                        </ToggleButton.Template>
-                                    </ToggleButton>
-                                    <ContentPresenter x:Name="FilterContent" Visibility="Collapsed" Margin="16,6,16,16" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
-                                </StackPanel>
+                            <Border x:Name="Filters" Visibility="Collapsed" Background="{DynamicResource FieldBrush}" CornerRadius="10" Margin="0,10,0,0" Padding="14">
+                                <ContentPresenter/>
                             </Border>
                             <ControlTemplate.Triggers>
-                                <Trigger Property="IsExpanded" Value="True">
-                                    <Setter TargetName="FilterContent" Property="Visibility" Value="Visible"/>
-                                    <Setter TargetName="FilterSurface" Property="Background" Value="#F7F7F8"/>
-                                </Trigger>
+                                <Trigger Property="IsExpanded" Value="True"><Setter TargetName="Filters" Property="Visibility" Value="Visible"/></Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Expander.Template>
@@ -263,13 +369,13 @@
                             </StackPanel>
                             <StackPanel Width="150" Margin="0,0,12,12">
                                 <TextBlock Text="创建日期从" Style="{StaticResource FilterLabel}"/>
-                                <Border Background="White" CornerRadius="8">
+                                <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="8">
                                     <DatePicker Style="{StaticResource FilterDatePicker}" AutomationProperties.Name="创建日期从" SelectedDate="{Binding CreatedFrom}"/>
                                 </Border>
                             </StackPanel>
                             <StackPanel Width="150" Margin="0,0,0,12">
                                 <TextBlock Text="创建日期至" Style="{StaticResource FilterLabel}"/>
-                                <Border Background="White" CornerRadius="8">
+                                <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="8">
                                     <DatePicker Style="{StaticResource FilterDatePicker}" AutomationProperties.Name="创建日期至" SelectedDate="{Binding CreatedThrough}"/>
                                 </Border>
                             </StackPanel>
@@ -277,8 +383,8 @@
                         <Grid Margin="0,2,0,0">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                <TextBlock Text="可组合多个条件，留空则不限。" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
-                                <TextBlock Text="{Binding FilterError}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap"/>
+                                <TextBlock Text="可组合多个条件，留空则不限。" Foreground="{DynamicResource MutedBrush}" FontSize="12"/>
+                                <TextBlock Text="{Binding FilterError}" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <Button Grid.Column="1" Content="应用筛选" Command="{Binding ApplyAdvancedFiltersCommand}" Style="{StaticResource QuietButton}"/>
                         </Grid>
@@ -288,26 +394,34 @@
             </Grid>
         </Border>
 
-        <Border Grid.RowSpan="3" Background="#EEF0F7" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0" Padding="20,28,20,20">
+        <Border Grid.RowSpan="3" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0" Padding="14,18,14,14">
             <Grid>
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <StackPanel HorizontalAlignment="Center">
-                    <Image Source="/TagEverything;component/Assets/TagEverything.png" Width="72" Height="72"
-                           HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
-                    <TextBlock Text="TagEverything" FontSize="19" FontWeight="Bold" Margin="0,14,0,4" TextAlignment="Center"/>
-                    <TextBlock Text="整理 · 标记 · 发现" FontSize="12" Foreground="{StaticResource MutedBrush}" TextAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" Margin="6,0,0,22">
+                    <Image Source="/TagEverything;component/Assets/TagEverything.png" Width="38" Height="38" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock Text="TagEverything" FontSize="18" FontWeight="Bold" Margin="8,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
-                <StackPanel Grid.Row="1" Margin="0,32,0,16">
-                    <Border Background="#E0E4FA" CornerRadius="8" Padding="12">
-                        <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="FolderMultiple" Width="20" Height="20" Foreground="{StaticResource AccentBrush}" Margin="0,0,10,0"/><TextBlock Text="文件库" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/></StackPanel>
-                    </Border>
+                <StackPanel Grid.Row="1" Margin="0,0,0,10">
+                    <Button Command="{Binding ClearFiltersCommand}" ToolTip="查看全部文件">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SideAction}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasFilters}" Value="False">
+                                        <Setter Property="Background" Value="{DynamicResource AccentSurfaceBrush}"/>
+                                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="FolderOutline" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="文件库" FontWeight="SemiBold"/></StackPanel>
+                    </Button>
                     <StackPanel Margin="0,8,0,0">
                         <ToggleButton x:Name="UntaggedFilterButton" Command="{Binding ToggleUntaggedCommand}"
                                       IsChecked="{Binding OnlyUntagged, Mode=OneWay}" Style="{StaticResource SidebarFilterRow}"
                                       AutomationProperties.Name="未打标签">
                             <DockPanel LastChildFill="True">
                                 <TextBlock x:Name="UntaggedFilterCount" DockPanel.Dock="Right" Text="{Binding UntaggedCount}"
-                                           Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                           Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
                                 <materialDesign:PackIcon Kind="TagOffOutline" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                 <TextBlock Text="未打标签" VerticalAlignment="Center"/>
                             </DockPanel>
@@ -317,13 +431,13 @@
                                       AutomationProperties.Name="缺失文件">
                             <DockPanel LastChildFill="True">
                                 <TextBlock x:Name="MissingFilterCount" DockPanel.Dock="Right" Text="{Binding MissingCount}"
-                                           Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                           Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
                                 <materialDesign:PackIcon Kind="FileAlertOutline" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                 <TextBlock Text="缺失文件" VerticalAlignment="Center"/>
                             </DockPanel>
                         </ToggleButton>
                     </StackPanel>
-                    <TextBlock Text="标签索引" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="12,18,0,0"/>
+                    <TextBlock Text="标签索引" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="12,18,0,0"/>
                 </StackPanel>
                     <ListBox x:Name="TagIndexList" Grid.Row="2" ItemsSource="{Binding AvailableTags}"
                              Style="{x:Null}" BorderThickness="0" Background="Transparent"
@@ -332,11 +446,11 @@
                              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <Button Click="TagSuggestion_Click" CommandParameter="{Binding Name}" ToolTip="{Binding Name}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Stretch" Padding="10,0" Height="38" Margin="0,0,0,4">
+                                <Button Click="TagSuggestion_Click" CommandParameter="{Binding Name}" ToolTip="{Binding Name}" Style="{StaticResource SideAction}" HorizontalContentAlignment="Stretch" Padding="10,0" Height="38" Margin="0,0,0,4">
                                     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <TextBlock Text="#" Foreground="{StaticResource AccentBrush}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                        <Ellipse Width="10" Height="10" Fill="{Binding Name, Converter={StaticResource TagColorConverter}}" Margin="0,0,12,0" VerticalAlignment="Center"/>
                                         <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Column="2" Text="{Binding Count}" Foreground="{StaticResource MutedBrush}" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding Count}" Foreground="{DynamicResource MutedBrush}" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0"/>
                                     </Grid>
                                 </Button>
                             </DataTemplate>
@@ -348,20 +462,19 @@
                         <ProgressBar Value="{Binding ScanProgress}" Maximum="100" Height="4" Margin="0,8,0,8"/>
                         <Button Content="取消核对" Command="{Binding CancelScanCommand}" Style="{StaticResource QuietButton}"/>
                     </StackPanel>
-                    <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,0,0,12"/>
-                    <Button Command="{Binding OpenLibraryDuplicatesCommand}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0">
+                    <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,0,0,12"/>
+                    <Button Command="{Binding OpenLibraryDuplicatesCommand}" Style="{StaticResource SideAction}">
                         <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="ContentDuplicate" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="重复整理"/></StackPanel>
                     </Button>
-                    <Button Command="{Binding OpenRecycleCommand}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0">
+                    <Button Command="{Binding OpenRecycleCommand}" Style="{StaticResource SideAction}">
                         <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="DeleteOutline" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="回收站"/></StackPanel>
                     </Button>
-                    <Button Command="{Binding OpenTagManagerCommand}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0">
+                    <Button Command="{Binding OpenTagManagerCommand}" Style="{StaticResource SideAction}">
                         <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="TagMultipleOutline" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="标签管理"/></StackPanel>
                     </Button>
-                    <Button Command="{Binding OpenSettingsCommand}" Style="{StaticResource MaterialDesignFlatButton}" HorizontalContentAlignment="Left" Padding="12,0">
+                    <Button Command="{Binding OpenSettingsCommand}" Style="{StaticResource SideAction}">
                         <StackPanel Orientation="Horizontal"><materialDesign:PackIcon Kind="Cog" Width="18" Height="18" Margin="0,0,10,0"/><TextBlock Text="设置"/></StackPanel>
                     </Button>
-                    <TextBlock Text="本地收藏，随时可用" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="12,12,0,0"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -373,12 +486,17 @@
               LostMouseCapture="MainGrid_LostMouseCapture" SizeChanged="MainGrid_SizeChanged">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                 <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding TotalFiles}" Value="0"/><Condition Binding="{Binding IsLoading}" Value="False"/></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible"/></MultiDataTrigger></Style.Triggers></Style></StackPanel.Style>
-                <Border Background="#E8EBFA" CornerRadius="24" Width="88" Height="88" HorizontalAlignment="Center" Margin="0,0,0,20"><materialDesign:PackIcon Kind="FolderMultiple" Width="40" Height="40" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-                <TextBlock Text="为你的收藏留一个位置" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                <TextBlock Text="拖入文件或点击「导入文件」，开始整理你的文件库。" Foreground="{StaticResource MutedBrush}" Margin="0,10,0,0" HorizontalAlignment="Center"/>
-                <TextBlock Text="若已添加筛选条件，可移除标签或清空搜索后重试。" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,8,0,0" HorizontalAlignment="Center"/>
+                <Border Background="{DynamicResource AccentSurfaceBrush}" CornerRadius="24" Width="88" Height="88" HorizontalAlignment="Center" Margin="0,0,0,20"><materialDesign:PackIcon Kind="FolderMultiple" Width="40" Height="40" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                <StackPanel Visibility="{Binding HasFilters, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
+                    <TextBlock Text="开始整理你的文件库" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                    <TextBlock Text="将文件或文件夹拖到这里，或点击「导入文件」。" Foreground="{DynamicResource MutedBrush}" Margin="0,10,0,0"/>
+                </StackPanel>
+                <StackPanel Visibility="{Binding HasFilters, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <TextBlock Text="没有符合条件的文件" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                    <TextBlock Text="试试移除标签，或清空筛选条件。" Foreground="{DynamicResource MutedBrush}" Margin="0,10,0,0"/>
+                </StackPanel>
             </StackPanel>
-            <Grid Margin="20">
+            <Grid Margin="16,4,12,8">
                 <Grid>
                     <!-- Card View -->
                     <ListBox ItemsSource="{Binding Files}" SelectionMode="Extended" SelectedItem="{Binding SelectedFile, Mode=TwoWay}"
@@ -402,7 +520,7 @@
                     <!-- Bind multiple selections using attached property or code-behind. For simplicity, we can pass SelectedItems in code behind -->
                     <ListBox.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <controls:VirtualizingTilePanel />
+                            <controls:VirtualizingTilePanel MinimumItemWidth="214" ItemHeight="272"/>
                         </ItemsPanelTemplate>
                     </ListBox.ItemsPanel>
                     <ListBox.ItemContainerStyle>
@@ -417,26 +535,18 @@
                             <Setter Property="Template">
                                 <Setter.Value>
                                 <ControlTemplate TargetType="ListBoxItem">
-                                    <Border x:Name="Bd" BorderBrush="Transparent" BorderThickness="2" CornerRadius="12">
-                                        <ContentPresenter />
+                                    <Border x:Name="Bd" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="12" Padding="2">
+                                        <ContentPresenter/>
                                     </Border>
                                     <ControlTemplate.Triggers>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <!-- Match the PrimaryMid color of the Banner -->
-                                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
-                                            <!-- Hardcode a highly visible semi-transparent color if DynamicResource isn't showing through Card -->
-                                            <Setter TargetName="Bd" Property="Background" Value="#E8EBFF"/>
-                                        </Trigger>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Bd" Property="Background" Value="#E9EDF5"/>
+                                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                                         </Trigger>
-                                        <MultiTrigger>
-                                            <MultiTrigger.Conditions>
-                                                <Condition Property="IsMouseOver" Value="True"/>
-                                                <Condition Property="IsSelected" Value="True"/>
-                                            </MultiTrigger.Conditions>
-                                            <Setter TargetName="Bd" Property="Background" Value="#DAE0FF"/>
-                                        </MultiTrigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                            <Setter TargetName="Bd" Property="BorderThickness" Value="2"/>
+                                            <Setter TargetName="Bd" Property="Padding" Value="1"/>
+                                        </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </Setter.Value>
@@ -461,10 +571,7 @@
                     </ListBox.ContextMenu>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Grid>
-                                <!-- This border sits BEHIND the card to show selection color clearly -->
-                                <Border x:Name="SelectionHighlight" Background="Transparent" CornerRadius="4" Margin="2" />
-                                <materialDesign:Card Width="218" MinHeight="236" Margin="3" Padding="12" UniformCornerRadius="10" Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}" Background="White">
+                            <materialDesign:Card Padding="0" UniformCornerRadius="9" materialDesign:ElevationAssist.Elevation="Dp0" Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}" Background="{DynamicResource SurfaceBrush}">
                                 <materialDesign:Card.InputBindings>
                                     <MouseBinding Gesture="LeftDoubleClick" Command="{Binding DataContext.OpenFileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
                                 </materialDesign:Card.InputBindings>
@@ -518,46 +625,28 @@
                                     </ContextMenu>
                                 </materialDesign:Card.ContextMenu>
                                 <StackPanel>
-                                    <Border Height="132" Margin="0,0,0,12" Background="#EEF1F8" CornerRadius="8" ClipToBounds="True">
-                                        <controls:FilePreview RecordId="{Binding Id}" Revision="{Binding PreviewRevision}" Thumbnail="{Binding Thumbnail}" FilePath="{Binding AvailableRelativePath, Converter={StaticResource LibraryFilePathConverter}}" ToolTip="{Binding PreviewWarning}"/>
-                                    </Border>
-                                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}" Margin="0,0,0,4"/>
-                                    <Grid Margin="0,4,0,0">
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock Text="大小" FontSize="10" Foreground="{StaticResource MutedBrush}"/>
-                                            <TextBlock Text="{Binding Size, Converter={StaticResource FileSizeConverter}}" FontSize="12" Margin="0,3,0,0"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                                            <TextBlock Text="文件类型" FontSize="10" Foreground="{StaticResource MutedBrush}"/>
-                                            <TextBlock Text="{Binding FileType, Mode=OneWay}" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding FileType, Mode=OneWay}"/>
-                                        </StackPanel>
+                                    <Grid Height="174" ClipToBounds="True" Background="{DynamicResource FieldBrush}">
+                                        <controls:FilePreview FillPreview="True" RecordId="{Binding Id}" Revision="{Binding PreviewRevision}" Thumbnail="{Binding Thumbnail}" FilePath="{Binding AvailableRelativePath, Converter={StaticResource LibraryFilePathConverter}}" ToolTip="{Binding PreviewWarning}"/>
+                                        <Border Background="{DynamicResource AccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="9" Padding="3" CornerRadius="5"
+                                                Visibility="{Binding IsSelected, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                            <materialDesign:PackIcon Kind="Check" Width="15" Height="15" Foreground="{DynamicResource OnAccentBrush}"/>
+                                        </Border>
+                                        <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Background="#AF111725" Padding="5,3" CornerRadius="5"
+                                                Visibility="{Binding IsVideo, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                            <materialDesign:PackIcon Kind="Play" Foreground="White"/>
+                                        </Border>
                                     </Grid>
-
-                                    <ItemsControl ItemsSource="{Binding Tags}" Margin="0,8,0,0" MaxHeight="44" ClipToBounds="True">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <WrapPanel />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border Background="{Binding Name, Converter={StaticResource TagColorConverter}}"
-                                                        BorderBrush="{Binding Name, Converter={StaticResource TagColorConverter}}" BorderThickness="1"
-                                                        CornerRadius="5" Margin="0,0,5,5" Padding="7,3">
-                                                    <TextBlock Text="{Binding Name}" FontSize="10" Foreground="White"/>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
+                                    <DockPanel Margin="10,8,10,0">
+                                        <materialDesign:PackIcon Kind="FileAlertOutline" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" Margin="0,0,4,0"
+                                                                 Visibility="{Binding IsMissing, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                        <TextBlock Text="{Binding OriginalName}" Foreground="{DynamicResource InkBrush}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}"/>
+                                    </DockPanel>
+                                    <TextBlock Margin="10,2,10,5" FontSize="11" Foreground="{DynamicResource MutedBrush}">
+                                        <Run Text="{Binding FileType, Mode=OneWay}"/>  ·  <Run Text="{Binding Size, Mode=OneWay, Converter={StaticResource FileSizeConverter}}"/>
+                                    </TextBlock>
+                                    <ItemsControl ItemsSource="{Binding Tags}" Style="{StaticResource FileTags}" Margin="10,0" MaxHeight="24" ClipToBounds="True"/>
                                 </StackPanel>
                             </materialDesign:Card>
-                            </Grid>
-                            <DataTemplate.Triggers>
-                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                                    <Setter TargetName="SelectionHighlight" Property="Background" Value="{StaticResource LineBrush}"/>
-                                </DataTrigger>
-                            </DataTemplate.Triggers>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
@@ -566,10 +655,42 @@
                     <DataGrid ItemsSource="{Binding Files}" AutoGenerateColumns="False" IsReadOnly="True"
                               Visibility="{Binding IsListView, Converter={StaticResource BooleanToVisibilityConverter}}"
                               SelectionMode="Extended" SelectionUnit="FullRow"
-                              SelectionChanged="DataGrid_SelectionChanged" Sorting="DataGrid_Sorting"
+                              SelectionChanged="DataGrid_SelectionChanged" Sorting="DataGrid_Sorting" SizeChanged="FilesGrid_SizeChanged"
                               PreviewKeyDown="Files_PreviewKeyDown"
-                              HeadersVisibility="Column" Background="White" BorderThickness="0" RowHeight="52" ColumnHeaderHeight="44" ColumnHeaderStyle="{StaticResource SortableColumnHeader}" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{StaticResource LineBrush}" AlternatingRowBackground="#FAFBFE" CanUserAddRows="False"
+                              HeadersVisibility="Column" Background="{DynamicResource SurfaceBrush}" BorderThickness="0" RowHeight="52" ColumnHeaderHeight="44" ColumnHeaderStyle="{StaticResource SortableColumnHeader}" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource LineBrush}" AlternatingRowBackground="{DynamicResource StripeBrush}" Foreground="{DynamicResource InkBrush}" RowBackground="{DynamicResource SurfaceBrush}" CanUserAddRows="False"
                               EnableRowVirtualization="True" EnableColumnVirtualization="True" VirtualizingPanel.ScrollUnit="Pixel" x:Name="FilesDataGrid" Tag="{Binding}">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow" BasedOn="{StaticResource MaterialDesignDataGridRow}">
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource HoverBrush}"/>
+                                    </Trigger>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource AccentSurfaceBrush}"/>
+                                        <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.CellStyle>
+                            <Style TargetType="DataGridCell">
+                                <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="DataGridCell">
+                                            <Border x:Name="Cell" Padding="10,0" Background="Transparent">
+                                                <ContentPresenter VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Cell" Property="Background" Value="{DynamicResource AccentSurfaceBrush}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </DataGrid.CellStyle>
                         <DataGrid.InputBindings>
                             <MouseBinding Gesture="LeftDoubleClick" Command="{Binding OpenFileCommand}" CommandParameter="{Binding SelectedItem, ElementName=FilesDataGrid}" />
                         </DataGrid.InputBindings>
@@ -621,43 +742,41 @@
                             </ContextMenu>
                         </DataGrid.ContextMenu>
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="文件名" Binding="{Binding DisplayName, Mode=OneWay}" SortMemberPath="OriginalName" Width="3*" />
-                            <DataGridTextColumn Header="大小" Binding="{Binding Size, Converter={StaticResource FileSizeConverter}}" Width="1.1*" SortMemberPath="Size"/>
-                            <DataGridTextColumn Header="文件类型" Binding="{Binding FileType, Mode=OneWay}" Width="1*" SortMemberPath="FileType"/>
-                            <DataGridTemplateColumn Header="标签" Width="4*" CanUserSort="False">
+                            <DataGridTemplateColumn Header="文件名" SortMemberPath="OriginalName" Width="3*" MinWidth="145">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <ItemsControl ItemsSource="{Binding Tags}">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <WrapPanel />
-                                                </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Border Background="{Binding Name, Converter={StaticResource TagColorConverter}}"
-                                                            BorderBrush="{Binding Name, Converter={StaticResource TagColorConverter}}" BorderThickness="1"
-                                                            CornerRadius="4" Margin="0,0,4,0" Padding="4,2">
-                                                        <TextBlock Text="{Binding Name}" FontSize="10" Foreground="White"/>
-                                                    </Border>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
+                                        <DockPanel Margin="6,0">
+                                            <Border Width="46" Height="34" Margin="0,0,9,0" Background="{DynamicResource FieldBrush}" ClipToBounds="True">
+                                                <controls:FilePreview FillPreview="True" PlaceholderSize="24" RecordId="{Binding Id}" Revision="{Binding PreviewRevision}" FilePath="{Binding AvailableRelativePath, Converter={StaticResource LibraryFilePathConverter}}"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}"/>
+                                        </DockPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="创建时间" Binding="{Binding LocalCreationTime, StringFormat=\{0:g\}}" SortMemberPath="FileCreationTime" Width="2*" />
+                            <DataGridTextColumn Header="大小" ElementStyle="{StaticResource ListValue}" Binding="{Binding Size, Converter={StaticResource FileSizeConverter}}" Width="1.3*" MinWidth="96" SortMemberPath="Size"/>
+                            <DataGridTextColumn x:Name="FileTypeColumn" Header="文件类型" ElementStyle="{StaticResource ListValue}" Binding="{Binding FileType, Mode=OneWay}" Width="1.2*" MinWidth="92" SortMemberPath="FileType"/>
+                            <DataGridTemplateColumn Header="标签" Width="2.5*" MinWidth="95" CanUserSort="False">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ItemsControl ItemsSource="{Binding Tags}" Style="{StaticResource FileTags}" Margin="0,4,0,0" MaxHeight="26" ClipToBounds="True"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn x:Name="CreationColumn" Header="创建时间" ElementStyle="{StaticResource ListValue}" Binding="{Binding LocalCreationTime, StringFormat={}{0:yyyy-MM-dd HH:mm}}" SortMemberPath="FileCreationTime" Width="2*" MinWidth="138" />
                         </DataGrid.Columns>
                     </DataGrid>
 
                     <Canvas x:Name="SelectionCanvas" IsHitTestVisible="False" ClipToBounds="True">
-                        <Rectangle x:Name="SelectionBox" Fill="#400078D7" Stroke="#FF0078D7" StrokeThickness="1" Visibility="Collapsed"/>
+                        <Rectangle x:Name="SelectionBox" Fill="{DynamicResource SelectionBrush}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1" Visibility="Collapsed"/>
                     </Canvas>
                 </Grid>
             </Grid>
         </Grid>
 
-        <Border Grid.Row="2" Grid.Column="1" Background="White" BorderThickness="0,1,0,0" BorderBrush="{StaticResource LineBrush}" Padding="24,12">
+        <controls:FileInspector x:Name="Inspector" Grid.Row="1" Grid.Column="2" Width="288"
+                                Visibility="{Binding IsDetailsOpen, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+        <Border Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Background="{DynamicResource WorkspaceBrush}" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource LineBrush}" Padding="24,8">
             <Grid>
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -666,23 +785,23 @@
                     <StackPanel><TextBlock Text="{Binding ImportStatus}" TextTrimming="CharacterEllipsis"/><ProgressBar Value="{Binding ImportProgress}" Maximum="100" Height="4" Margin="0,8,12,0"/></StackPanel>
                     <Button Grid.Column="1" Content="取消队列" Click="CancelImport_Click" Style="{StaticResource QuietButton}"/>
                 </Grid>
-                <Button Grid.Row="1" Content="{Binding UntrackedFilesCount, StringFormat=待入库：{0}}" HorizontalAlignment="Left" Click="ImportUntracked_Click" ToolTip="逐个确认，将外部新增文件原地纳管，不复制源文件。">
+                <Button Grid.Row="1" Content="{Binding UntrackedFilesCount}" ContentStringFormat="待入库：{0}" HorizontalAlignment="Left" Click="ImportUntracked_Click" ToolTip="逐个确认，将外部新增文件原地纳管，不复制源文件。">
                     <Button.Style><Style TargetType="Button" BasedOn="{StaticResource QuietButton}"><Style.Triggers><DataTrigger Binding="{Binding UntrackedFilesCount}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Button.Style>
                 </Button>
                 <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center">
-                    <Button Content="上一页" Command="{Binding PreviousPageCommand}" Style="{StaticResource QuietButton}" Padding="14,4"/>
+                    <Button Content="上一页" Command="{Binding PreviousPageCommand}" Style="{StaticResource QuietButton}" Height="34" Padding="12,0"/>
                     <TextBlock Text="{Binding PageStatus}" Margin="16,0" VerticalAlignment="Center"/>
-                    <Button Content="下一页" Command="{Binding NextPageCommand}" Style="{StaticResource QuietButton}" Padding="14,4"/>
+                    <Button Content="下一页" Command="{Binding NextPageCommand}" Style="{StaticResource QuietButton}" Height="34" Padding="12,0"/>
                 </StackPanel>
-                <Button Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" Content="{Binding FailedImportsCount, StringFormat=重试失败：{0}}" Click="RetryImports_Click" ToolTip="{Binding ImportFailures}">
+                <Button Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" Content="{Binding FailedImportsCount}" ContentStringFormat="重试失败：{0}" Click="RetryImports_Click" ToolTip="{Binding ImportFailures}">
                     <Button.Style><Style TargetType="Button" BasedOn="{StaticResource QuietButton}"><Style.Triggers><DataTrigger Binding="{Binding FailedImportsCount}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger><DataTrigger Binding="{Binding IsImporting}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger></Style.Triggers></Style></Button.Style>
                 </Button>
             </Grid>        </Border>
 
-        <ProgressBar Grid.Row="0" Grid.Column="1" VerticalAlignment="Bottom" Height="3" IsIndeterminate="{Binding IsLoading}" Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}" Foreground="{StaticResource AccentBrush}"/>
+        <ProgressBar Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" VerticalAlignment="Bottom" Height="3" IsIndeterminate="{Binding IsLoading}" Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}" Foreground="{DynamicResource AccentBrush}"/>
         <!-- Drop Overlay -->
-        <Border x:Name="DropOverlay" Grid.Row="0" Grid.Column="1" Grid.RowSpan="3" Background="#E64F5ED9" Visibility="Collapsed" IsHitTestVisible="False">
-            <TextBlock Text="松开以导入文件或文件夹" Foreground="White" FontSize="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Border x:Name="DropOverlay" Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" Grid.RowSpan="3" Background="{DynamicResource AccentBrush}" Opacity="0.92" Visibility="Collapsed" IsHitTestVisible="False">
+            <TextBlock Text="松开以导入文件或文件夹" Foreground="{DynamicResource OnAccentBrush}" FontSize="36" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
     </Grid>
 </Window>

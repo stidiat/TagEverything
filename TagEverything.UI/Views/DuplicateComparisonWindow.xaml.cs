@@ -50,12 +50,12 @@ namespace TagEverything.UI.Views
             if (isExactMatch)
             {
                 MatchTypeText = "检测到完全重复（SHA-256 相同）";
-                MatchTypeBrush = Brushes.Red;
+                MatchTypeBrush = (Brush)FindResource("DangerBrush");
             }
             else
             {
                 MatchTypeText = "检测到画面相似（dHash，视频使用多帧比较）";
-                MatchTypeBrush = Brushes.Orange;
+                MatchTypeBrush = (Brush)FindResource("AccentBrush");
             }
             DifferentButton.Visibility = isExactMatch ? Visibility.Collapsed : Visibility.Visible;
 
@@ -68,8 +68,8 @@ namespace TagEverything.UI.Views
 
         private void BuildComparisonData(FileRecord existingFile, FileImportContext newFile)
         {
-            var matchBrush = Brushes.Red;
-            var normalBrush = TryFindResource("MaterialDesignBody") as Brush ?? Brushes.Black;
+            var matchBrush = (Brush)FindResource("DangerBrush");
+            var normalBrush = (Brush)FindResource("InkBrush");
 
             // Size
             var existingSize = FormatSize(existingFile.Size);

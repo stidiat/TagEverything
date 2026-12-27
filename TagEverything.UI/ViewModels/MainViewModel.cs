@@ -59,6 +59,8 @@ namespace TagEverything.UI.ViewModels
         {
             SortField = field;
             SortDescending = descending;
+            OnPropertyChanged(nameof(SortLabel));
+            OnPropertyChanged(nameof(SortDescending));
             CurrentPage = 1;
             _searchCts?.Cancel();
             await LoadFilesAsync();

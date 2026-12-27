@@ -26,6 +26,8 @@ namespace TagEverything.UI
             AppDomain.CurrentDomain.AssemblyResolve += CurrentDomain_AssemblyResolve;
         }
 
+        private void Window_Loaded(object sender, RoutedEventArgs e) => WorkspaceTheme.UpdateCaption((Window)sender);
+
         private System.Reflection.Assembly? CurrentDomain_AssemblyResolve(object? sender, ResolveEventArgs args)
         {
             string assemblyName = new System.Reflection.AssemblyName(args.Name).Name + ".dll";
@@ -55,6 +57,7 @@ namespace TagEverything.UI
             }
 
             Settings = new SettingsService();
+            WorkspaceTheme.Apply(Settings.Current.IsDarkMode);
 
             var libraryPathFromArguments = ResolveLibraryPathFromArguments(e.Args);
             if (!string.IsNullOrWhiteSpace(libraryPathFromArguments))

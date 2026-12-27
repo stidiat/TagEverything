@@ -9,6 +9,30 @@ namespace TagEverything.UI.ViewModels;
 
 public partial class MainViewModel
 {
+    [ObservableProperty] private bool _isDetailsOpen;
+    [ObservableProperty] private bool _isDarkMode;
+
+    partial void OnIsDarkModeChanged(bool value)
+    {
+        Helpers.WorkspaceTheme.Apply(value);
+        App.Settings.Current.IsDarkMode = value;
+    }
+
+    [RelayCommand]
+    private void ToggleDetails() => IsDetailsOpen = !IsDetailsOpen;
+
+    [RelayCommand]
+    private void ToggleTheme() => IsDarkMode = !IsDarkMode;
+
+    public string SortLabel => SortField switch
+    {
+        FileSortField.Name => "文件名",
+        FileSortField.Size => "大小",
+        FileSortField.FileType => "文件类型",
+        FileSortField.CreationTime => "创建时间",
+        _ => "入库时间"
+    };
+
     private FileSearchOptions _advancedFilters = new();
     private IReadOnlyList<string>? _extensionSnapshot;
     [ObservableProperty] private IReadOnlyList<string> _availableExtensions = new[] { "全部类型" };
@@ -20,6 +44,7 @@ public partial class MainViewModel
     [ObservableProperty] private string _filterError = "";
     [ObservableProperty] private int _untaggedCount;
     [ObservableProperty] private int _missingCount;
+    public bool HasAdvancedFilters => (_advancedFilters with { OnlyMissing = false, OnlyUntagged = false }).HasFilters;
     public bool OnlyUntagged => _advancedFilters.OnlyUntagged;
     public bool OnlyMissing => _advancedFilters.OnlyMissing;
 
@@ -28,6 +53,7 @@ public partial class MainViewModel
         _advancedFilters = filters;
         OnPropertyChanged(nameof(OnlyUntagged));
         OnPropertyChanged(nameof(OnlyMissing));
+        OnPropertyChanged(nameof(HasAdvancedFilters));
         OnPropertyChanged(nameof(HasFilters));
     }
 
@@ -81,12 +107,15 @@ public partial class MainViewModel
     private void RestoreViewSettings()
     {
         var settings = App.Settings.Current; IsListView = settings.IsListView;
+        IsDetailsOpen = settings.IsDetailsOpen;
+        IsDarkMode = settings.IsDarkMode;
         SortField = Enum.IsDefined(settings.SortField) ? settings.SortField : FileSortField.AddedAt;
         SortDescending = settings.SortDescending;
     }
     partial void OnIsListViewChanged(bool value) => App.Settings.Current.IsListView = value;
     public void SaveViewSettings()
     {
+        App.Settings.Current.IsDetailsOpen = IsDetailsOpen;
         App.Settings.Current.IsListView = IsListView; App.Settings.Current.SortField = SortField;
         App.Settings.Current.SortDescending = SortDescending; App.Settings.Save();
     }

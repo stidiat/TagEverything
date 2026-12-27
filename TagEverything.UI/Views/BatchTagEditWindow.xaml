@@ -57,7 +57,7 @@
 
         <StackPanel Grid.Row="2">
             <TextBlock Text="共有标签 (点击删除):" FontWeight="SemiBold" Margin="0,0,0,8"/>
-            <TextBlock Text="选中的文件没有共有的标签" FontStyle="Italic" Foreground="Gray"
+            <TextBlock Text="选中的文件没有共有的标签" FontStyle="Italic" Foreground="{DynamicResource MutedBrush}"
                        Visibility="{Binding HasCommonTags, Converter={StaticResource InverseBooleanToVisibilityConverter}}"/>
 
             <ScrollViewer VerticalScrollBarVisibility="Auto">

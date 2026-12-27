@@ -1,0 +1,96 @@
+<UserControl x:Class="TagEverything.UI.Controls.FileInspector"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:md="http://materialdesigninxaml.net/winfx/xaml/themes"
+             xmlns:local="clr-namespace:TagEverything.UI.Controls"
+             xmlns:converters="clr-namespace:TagEverything.UI.Converters"
+             Foreground="{DynamicResource InkBrush}">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="VisibleIf"/>
+        <converters:InverseBooleanToVisibilityConverter x:Key="HiddenIf"/>
+        <converters:FileSizeConverter x:Key="SizeText"/>
+        <converters:LibraryFilePathConverter x:Key="LibraryPath"/>
+        <converters:SelectionCountToVisibilityConverter x:Key="CountVisibility"/>
+        <local:MediaSummaryConverter x:Key="MediaSummary"/>
+        <Style x:Key="Caption" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Margin" Value="0,0,0,9"/>
+        </Style>
+    </UserControl.Resources>
+    <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="1,0,0,0" Padding="16,0,14,8">
+        <DockPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="0,2,0,10">
+                <Button DockPanel.Dock="Right" Style="{StaticResource MaterialDesignToolButton}" Command="{Binding ToggleDetailsCommand}"
+                        Foreground="{DynamicResource InkBrush}" ToolTip="收起详情" AutomationProperties.Name="收起详情" Width="30" Height="30" Padding="0">
+                    <md:PackIcon Kind="Close" Width="18" Height="18"/>
+                </Button>
+                <TextBlock Text="文件详情" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </DockPanel>
+            <Grid>
+                <StackPanel VerticalAlignment="Center">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SelectedFilesCount}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <md:PackIcon Kind="FileDocumentOutline" Foreground="{DynamicResource MutedBrush}" Width="32" Height="32" HorizontalAlignment="Center"/>
+                    <TextBlock Text="选择文件查看详情" Foreground="{DynamicResource MutedBrush}" Margin="0,10,0,0" HorizontalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel VerticalAlignment="Center" Visibility="{Binding SelectedFilesCount, Converter={StaticResource CountVisibility}, ConverterParameter=Multiple}">
+                    <TextBlock Text="{Binding SelectedFilesCount, StringFormat=已选择 {0} 个文件}" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="16"/>
+                    <Button Style="{StaticResource QuietButton}" Content="批量编辑标签" Command="{Binding EditMultipleTagsCommand}" Margin="0,18,0,0"/>
+                </StackPanel>
+                <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer.Style>
+                        <Style TargetType="ScrollViewer">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SelectedFilesCount}" Value="1"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ScrollViewer.Style>
+                    <StackPanel Margin="0,0,4,0">
+                        <Button Height="152" Padding="0" BorderThickness="0" Background="{DynamicResource FieldBrush}"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Style="{StaticResource MaterialDesignFlatButton}"
+                                Command="{Binding PreviewFileCommand}" CommandParameter="{Binding SelectedFile}" ToolTip="打开预览" AutomationProperties.Name="打开预览">
+                            <local:FilePreview RecordId="{Binding SelectedFile.Id, FallbackValue=0}" Revision="{Binding SelectedFile.PreviewRevision}"
+                                               FilePath="{Binding SelectedFile.AvailableRelativePath, Converter={StaticResource LibraryPath}}"/>
+                        </Button>
+                        <TextBlock x:Name="FileName" Text="{Binding SelectedFile.OriginalName, NotifyOnTargetUpdated=True}" FontWeight="SemiBold" FontSize="17" TextWrapping="Wrap" Margin="0,14,0,8"/>
+                        <TextBlock Text="缺失文件" Foreground="{DynamicResource DangerBrush}" Margin="0,0,0,8"
+                                   Visibility="{Binding SelectedFile.IsMissing, Converter={StaticResource VisibleIf}}"/>
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="72"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <TextBlock Text="文件类型" Style="{StaticResource Caption}"/>
+                            <TextBlock Grid.Column="1" Text="{Binding SelectedFile.FileType}" TextWrapping="Wrap"/>
+                            <TextBlock Grid.Row="1" Text="文件大小" Style="{StaticResource Caption}"/>
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedFile.Size, Converter={StaticResource SizeText}}"/>
+                            <TextBlock Grid.Row="2" Text="创建时间" Style="{StaticResource Caption}"/>
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SelectedFile.LocalCreationTime, StringFormat={}{0:yyyy-MM-dd HH:mm}}"/>
+                            <TextBlock Grid.Row="3" Text="库内路径" Style="{StaticResource Caption}"/>
+                            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding SelectedFile.RelativePath}" TextWrapping="Wrap"/>
+                        </Grid>
+                        <TextBlock Text="{Binding SelectedFile.MetadataJson, Converter={StaticResource MediaSummary}}" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"/>
+                        <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,12,0,8"/>
+                        <DockPanel Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Content="编辑标签" Style="{StaticResource MaterialDesignFlatButton}" Height="28" Padding="6,0"
+                                    Foreground="{DynamicResource AccentBrush}" Command="{Binding EditTagsCommand}" CommandParameter="{Binding SelectedFile}"/>
+                            <TextBlock Text="标签" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding SelectedFile.Tags}" Style="{DynamicResource FileTags}"/>
+                        <Button Margin="0,12,0,0" Style="{StaticResource QuietButton}" Content="重新关联文件" Command="{Binding RelinkFileCommand}" CommandParameter="{Binding SelectedFile}"
+                                Visibility="{Binding SelectedFile.IsMissing, Converter={StaticResource VisibleIf}}"/>
+                        <Button Margin="0,12,0,0" Style="{StaticResource QuietButton}" Content="在资源管理器中显示" Command="{Binding RevealFileCommand}" CommandParameter="{Binding SelectedFile}"
+                                Visibility="{Binding SelectedFile.IsMissing, Converter={StaticResource HiddenIf}}"/>
+                        <Button Margin="0,8,0,0" Style="{StaticResource QuietButton}" Content="复制路径" Command="{Binding CopyFilePathCommand}" CommandParameter="{Binding SelectedFile}"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </DockPanel>
+    </Border>
+</UserControl>

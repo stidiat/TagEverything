@@ -10,7 +10,7 @@
         <SolidColorBrush x:Key="WarningBrush" Color="#8A540C"/>
         <SolidColorBrush x:Key="WarningSurfaceBrush" Color="#FFF3DC"/>
     </Window.Resources>
-    <Border Margin="18" Background="White" BorderBrush="{StaticResource LineBrush}"
+    <Border Margin="18" Background="{DynamicResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}"
             BorderThickness="1" CornerRadius="16">
         <Border.Effect>
             <DropShadowEffect Color="#233052" BlurRadius="18" ShadowDepth="5" Opacity="0.25"/>
@@ -38,7 +38,7 @@
                                TextWrapping="Wrap" VerticalAlignment="Center"/>
                 </Border>
                 <Button Grid.Column="2" Width="32" Height="32" Padding="0" VerticalAlignment="Center"
-                        Foreground="#5C6880" Style="{StaticResource MaterialDesignToolButton}"
+                        Foreground="{DynamicResource MutedBrush}" Style="{StaticResource MaterialDesignToolButton}"
                         IsCancel="True" Click="Dismiss_Click" AutomationProperties.Name="关闭">
                     <materialDesign:PackIcon Kind="Close" Width="18" Height="18"/>
                 </Button>
@@ -50,7 +50,7 @@
                     <Style TargetType="ScrollBar" BasedOn="{StaticResource WorkspaceScrollBar}"/>
                 </ScrollViewer.Resources>
                 <TextBlock x:Name="MessageText" TextWrapping="Wrap" FontSize="14"
-                           Foreground="#47536A" LineHeight="22"/>
+                           Foreground="{DynamicResource InkBrush}" LineHeight="22"/>
             </ScrollViewer>
             <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="ActionButton" Content="确定" Style="{StaticResource PrimaryButton}"

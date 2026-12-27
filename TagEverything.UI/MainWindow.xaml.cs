@@ -48,13 +48,7 @@ namespace TagEverything.UI
             _viewModel = viewModel;
             _duplicateDetectionService = duplicateDetectionService;
             DataContext = _viewModel;
-            var savedSort = _viewModel.SortField switch
-            {
-                FileSortField.Name => nameof(FileRecord.OriginalName), FileSortField.Size => nameof(FileRecord.Size),
-                FileSortField.FileType => nameof(FileRecord.FileType), FileSortField.CreationTime => nameof(FileRecord.FileCreationTime), _ => ""
-            };
-            foreach (var column in FilesDataGrid.Columns)
-                column.SortDirection = column.SortMemberPath == savedSort ? (_viewModel.SortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending) : null;
+            UpdateSortIndicator();
             _viewModel.FilesUpdating += OnFilesUpdating;
             _viewModel.FilesUpdated += OnFilesUpdated;
             Deactivated += (_, _) => EndDrag();
@@ -114,6 +108,48 @@ namespace TagEverything.UI
             }
         }
 
+        private void ToggleFilters_Click(object sender, RoutedEventArgs e) => AdvancedFilters.IsExpanded = !AdvancedFilters.IsExpanded;
+
+        private void ShowMenu_Click(object sender, RoutedEventArgs e)
+        {
+            var button = (Button)sender;
+            var menu = button.ContextMenu;
+            menu.PlacementTarget = button;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        private async void Sort_Click(object sender, RoutedEventArgs e)
+        {
+            var key = (string)((MenuItem)sender).Tag;
+            var field = _viewModel.SortField;
+            var descending = _viewModel.SortDescending;
+            if (key is "Ascending" or "Descending") descending = key == "Descending";
+            else if (Enum.TryParse<FileSortField>(key, out var next))
+            {
+                if (field == next) descending = !descending;
+                field = next;
+            }
+            await _viewModel.SortFilesAsync(field, descending);
+        }
+
+        private void UpdateSortIndicator()
+        {
+            var direction = _viewModel.SortDescending ? "Descending" : "Ascending";
+            var field = _viewModel.SortField.ToString();
+            foreach (var item in SortButton.ContextMenu.Items.OfType<MenuItem>())
+                item.IsChecked = item.Tag is string key && (key == field || key == direction);
+
+            var path = _viewModel.SortField switch
+            {
+                FileSortField.Name => nameof(FileRecord.OriginalName), FileSortField.Size => nameof(FileRecord.Size),
+                FileSortField.FileType => nameof(FileRecord.FileType), FileSortField.CreationTime => nameof(FileRecord.FileCreationTime), _ => ""
+            };
+            foreach (var column in FilesDataGrid.Columns)
+                column.SortDirection = path.Length > 0 && column.SortMemberPath == path
+                    ? (_viewModel.SortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending) : null;
+        }
+
         private async void DataGrid_Sorting(object sender, DataGridSortingEventArgs e)
         {
             e.Handled = true;
@@ -127,8 +163,6 @@ namespace TagEverything.UI
             };
             if (!field.HasValue) return;
             var descending = e.Column.SortDirection == ListSortDirection.Ascending;
-            foreach (var column in FilesDataGrid.Columns) column.SortDirection = null;
-            e.Column.SortDirection = descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
             await _viewModel.SortFilesAsync(field.Value, descending);
         }
 
@@ -145,6 +179,22 @@ namespace TagEverything.UI
 
         private void OnFilesUpdated(object? sender, FileListUpdateEventArgs e)
         {
+            SyncSelection();
+            var version = _viewUpdateVersion;
+            var tileOffset = _tileOffset;
+            var gridOffset = _gridOffset;
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (_closed || version != _viewUpdateVersion) return;
+                UpdateLayout();
+                RestoreOffset(FindScrollViewer(FilesListBox), tileOffset);
+                RestoreOffset(FindScrollViewer(FilesDataGrid), gridOffset);
+            }, DispatcherPriority.Loaded);
+        }
+
+        private void SyncSelection()
+        {
+            _updatingFiles = true;
             try
             {
                 var selected = _viewModel.Files.Where(f => f.IsSelected).ToList();
@@ -157,16 +207,6 @@ namespace TagEverything.UI
                 }
             }
             finally { _updatingFiles = false; }
-            var version = _viewUpdateVersion;
-            var tileOffset = _tileOffset;
-            var gridOffset = _gridOffset;
-            Dispatcher.InvokeAsync(() =>
-            {
-                if (_closed || version != _viewUpdateVersion) return;
-                UpdateLayout();
-                RestoreOffset(FindScrollViewer(FilesListBox), tileOffset);
-                RestoreOffset(FindScrollViewer(FilesDataGrid), gridOffset);
-            }, DispatcherPriority.Loaded);
         }
 
         private static void RestoreOffset(ScrollViewer? viewer, (double X, double Y) offset)
@@ -351,7 +391,12 @@ namespace TagEverything.UI
 
         private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(MainViewModel.IsListView)) EndDrag();
+            if (e.PropertyName == nameof(MainViewModel.SortDescending)) UpdateSortIndicator();
+            if (e.PropertyName == nameof(MainViewModel.IsListView))
+            {
+                EndDrag();
+                SyncSelection();
+            }
         }
 
         private void MainScrollViewer_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -365,6 +410,14 @@ namespace TagEverything.UI
         }
 
         private void MainGrid_SizeChanged(object sender, SizeChangedEventArgs e) => EndDrag();
+
+        private void FilesGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (!e.WidthChanged || e.NewSize.Width <= 0) return;
+            // The inspector still shows both fields when space is tight.
+            FileTypeColumn.Visibility = e.NewSize.Width < 660 ? Visibility.Collapsed : Visibility.Visible;
+            CreationColumn.Visibility = e.NewSize.Width < 555 ? Visibility.Collapsed : Visibility.Visible;
+        }
 
         private void EndDrag()
         {

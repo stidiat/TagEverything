@@ -8,7 +8,7 @@
         <converters:TagColorConverter x:Key="TagColorConverter"/>
     </UserControl.Resources>
     <Popup x:Name="SuggestionsPopup" Placement="Bottom" StaysOpen="True" AllowsTransparency="True">
-        <Border Background="White" BorderBrush="LightGray" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,4,0,0">
+        <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,4,0,0">
             <ListBox x:Name="SuggestionsList" MaxHeight="220" Style="{x:Null}" BorderThickness="0" Background="Transparent"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -27,7 +27,7 @@
                                         <ContentPresenter/>
                                     </Border>
                                     <ControlTemplate.Triggers>
-                                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#ECEEFA"/></Trigger>
+                                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource AccentSurfaceBrush}"/></Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </Setter.Value>

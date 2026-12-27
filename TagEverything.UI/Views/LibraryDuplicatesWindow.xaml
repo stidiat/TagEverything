@@ -58,12 +58,7 @@
         </StackPanel>
         <DockPanel Grid.Row="1" Margin="0,0,0,16">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <ToggleButton x:Name="ViewModeButton" IsChecked="True" Style="{StaticResource MaterialDesignActionToggleButton}" Width="40" Height="40"
-                              Margin="0,0,12,0" VerticalAlignment="Center" ToolTip="切换卡片 / 列表视图"
-                              AutomationProperties.Name="切换文件视图">
-                    <materialDesign:PackIcon Kind="ViewGrid" Width="22" Height="22"/>
-                    <materialDesign:ToggleButtonAssist.OnContent><materialDesign:PackIcon Kind="ViewList" Width="22" Height="22"/></materialDesign:ToggleButtonAssist.OnContent>
-                </ToggleButton>
+                <controls:ViewModeSwitch x:Name="ViewSwitch" IsListView="True" Margin="0,0,12,0" VerticalAlignment="Center"/>
                 <Button x:Name="ScanButton" Content="重新扫描" Click="Scan_Click" Style="{StaticResource QuietButton}"/>
                 <Button x:Name="CancelButton" Content="取消扫描" Click="Cancel_Click" IsEnabled="False" Style="{StaticResource QuietButton}" Margin="8,0,0,0"/>
             </StackPanel>
@@ -91,17 +86,17 @@
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <TextBlock x:Name="GroupHint" Text="扫描完成后，选择左侧分组查看文件。" TextWrapping="Wrap" Margin="0,0,0,12"/>
                 <ListBox x:Name="FileList" Grid.Row="1" BorderThickness="0" Background="Transparent"
-                         Visibility="{Binding IsChecked, ElementName=ViewModeButton, Converter={StaticResource InverseBooleanToVisibilityConverter}}"
+                         Visibility="{Binding IsListView, ElementName=ViewSwitch, Converter={StaticResource InverseBooleanToVisibilityConverter}}"
                          ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
                          ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
                     <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Border Width="290" Padding="14" Margin="0,0,10,0" Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10">
+                            <Border Width="290" Padding="14" Margin="0,0,10,0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10">
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                     <StackPanel>
                                         <CheckBox Content="选中此文件" IsChecked="{Binding Record.IsSelected, Mode=TwoWay}" Margin="0,0,0,12"/>
-                                        <Border Height="180" Background="#EEF1F8" CornerRadius="8" ClipToBounds="True">
+                                        <Border Height="180" Background="{DynamicResource FieldBrush}" CornerRadius="8" ClipToBounds="True">
                                             <controls:FilePreview RecordId="{Binding Record.Id}" Revision="{Binding Record.PreviewRevision}"
                                                                   FilePath="{Binding Record.AvailableRelativePath, Converter={StaticResource LibraryFilePathConverter}}"/>
                                         </Border>
@@ -122,11 +117,11 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
                 <DataGrid x:Name="FileTable" Grid.Row="1" ItemsSource="{Binding ItemsSource, ElementName=FileList}"
-                          Visibility="{Binding IsChecked, ElementName=ViewModeButton, Converter={StaticResource BooleanToVisibilityConverter}}"
+                          Visibility="{Binding IsListView, ElementName=ViewSwitch, Converter={StaticResource BooleanToVisibilityConverter}}"
                           AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
                           SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column" ColumnHeaderHeight="44"
-                          MinRowHeight="52" Background="White" BorderThickness="0"
-                          GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{StaticResource LineBrush}" AlternatingRowBackground="#FAFBFE"
+                          MinRowHeight="52" Background="{DynamicResource SurfaceBrush}" BorderThickness="0"
+                          GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{StaticResource LineBrush}" AlternatingRowBackground="{DynamicResource StripeBrush}" RowBackground="{DynamicResource SurfaceBrush}"
                           EnableRowVirtualization="True" EnableColumnVirtualization="True" VirtualizingPanel.ScrollUnit="Pixel">
                     <DataGrid.ColumnHeaderStyle>
                         <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource SortableColumnHeader}">

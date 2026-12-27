@@ -28,8 +28,7 @@ public sealed class FilePreview : Grid
     private readonly PackIcon _placeholder = new()
     {
         Kind = PackIconKind.File, Width = 48, Height = 48,
-        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-        Foreground = new SolidColorBrush(Color.FromRgb(79, 94, 217))
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
     };
     private CancellationTokenSource? _request;
     private ThumbnailStoreService? _thumbnails;
@@ -37,6 +36,13 @@ public sealed class FilePreview : Grid
     private CancellationTokenSource? _retry;
     private bool _queued;
     private int _attempt;
+
+    public bool FillPreview { get; set; }
+    public double PlaceholderSize
+    {
+        get => _placeholder.Width;
+        set => _placeholder.Width = _placeholder.Height = value;
+    }
 
     public object? Thumbnail { get => GetValue(ThumbnailProperty); set => SetValue(ThumbnailProperty, value); }
     public string? FilePath { get => (string?)GetValue(FilePathProperty); set => SetValue(FilePathProperty, value); }
@@ -46,6 +52,7 @@ public sealed class FilePreview : Grid
     public FilePreview()
     {
         IsHitTestVisible = false;
+        _placeholder.SetResourceReference(Control.ForegroundProperty, "AccentBrush");
         Children.Add(_placeholder);
         Children.Add(_image);
         RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.HighQuality);
@@ -103,7 +110,7 @@ public sealed class FilePreview : Grid
             }
             if (FilePath is not { Length: > 0 } path) return;
             var bytes = await App.ServiceProvider.GetRequiredService<ShellPreviewService>().GetPreviewAsync(path, request.Token);
-            if (!request.IsCancellationRequested && IsLoaded) TryShow(bytes);
+            if (!request.IsCancellationRequested && IsLoaded) TryShow(bytes, shell: true);
         }
         catch (OperationCanceledException) when (!request.IsCancellationRequested) { ScheduleRetry(); }
         catch (OperationCanceledException) { }
@@ -134,7 +141,7 @@ public sealed class FilePreview : Grid
         finally { if (ReferenceEquals(_retry, retry)) _retry = null; }
     }
 
-    private bool TryShow(byte[]? bytes)
+    private bool TryShow(byte[]? bytes, bool shell = false)
     {
         if (bytes is not { Length: > 0 }) return false;
         try
@@ -146,6 +153,11 @@ public sealed class FilePreview : Grid
             bitmap.StreamSource = stream;
             bitmap.EndInit();
             bitmap.Freeze();
+            var cover = !shell && FillPreview && Math.Max(bitmap.PixelWidth, bitmap.PixelHeight) >= 160;
+            _image.MaxHeight = shell && FillPreview ? 88 : double.PositiveInfinity;
+            _image.Stretch = cover ? Stretch.UniformToFill : Stretch.Uniform;
+            _image.StretchDirection = cover ? StretchDirection.Both : StretchDirection.DownOnly;
+            _image.Margin = cover ? new Thickness(0) : new Thickness(4);
             _image.Source = bitmap;
             _placeholder.Visibility = Visibility.Collapsed;
             return true;

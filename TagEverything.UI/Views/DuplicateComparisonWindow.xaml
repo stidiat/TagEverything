@@ -38,7 +38,7 @@
                     <StackPanel>
                         <TextBlock Text="库中已存文件" FontWeight="Bold" FontSize="16" Margin="0,0,0,16" HorizontalAlignment="Center"/>
 
-                        <Border Height="150" Margin="0,0,0,16" Background="#EEF1F8" CornerRadius="10" ClipToBounds="True">
+                        <Border Height="150" Margin="0,0,0,16" Background="{DynamicResource FieldBrush}" CornerRadius="10" ClipToBounds="True">
                             <controls:FilePreview x:Name="ExistingPreview" Thumbnail="{Binding ExistingFile.Thumbnail}"
                                                   RecordId="{Binding ExistingFile.Id}" Revision="{Binding ExistingFile.PreviewRevision}"
                                                   FilePath="{Binding ExistingFilePath}"/>
@@ -65,14 +65,14 @@
                     </StackPanel>
                 </materialDesign:Card>
 
-                <TextBlock Grid.Column="1" Text="VS" VerticalAlignment="Center" FontSize="24" FontWeight="Bold" Foreground="Gray" Margin="16,0"/>
+                <TextBlock Grid.Column="1" Text="VS" VerticalAlignment="Center" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" Margin="16,0"/>
 
                 <!-- Right Column: New File -->
                 <materialDesign:Card Grid.Column="2" Margin="8" Padding="16">
                     <StackPanel>
                         <TextBlock Text="准备导入文件" FontWeight="Bold" FontSize="16" Margin="0,0,0,16" HorizontalAlignment="Center"/>
 
-                        <Border Height="150" Margin="0,0,0,16" Background="#EEF1F8" CornerRadius="10" ClipToBounds="True">
+                        <Border Height="150" Margin="0,0,0,16" Background="{DynamicResource FieldBrush}" CornerRadius="10" ClipToBounds="True">
                             <controls:FilePreview x:Name="IncomingPreview" Thumbnail="{Binding IncomingFile.Thumbnail}" FilePath="{Binding IncomingFile.FilePath}"/>
                         </Border>
 

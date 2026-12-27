@@ -182,6 +182,12 @@ internal static partial class Program
                 Console.WriteLine("PASS selection-only smoke.");
                 return 0;
             }
+            CheckWorkspaceAppearance(main, vm, settings, root);
+            if (args.Contains("--appearance-only"))
+            {
+                main.Close();
+                return 0;
+            }
             CheckStatusFilters(main, vm);
             CheckResultsPreview(vm);
             CheckTagVirtualization(main, vm, root);
@@ -303,6 +309,9 @@ internal static partial class Program
             PumpUntil(() => !vm.IsLoading && vm.CurrentPage == 1 && vm.Files[0].OriginalName == "file-000.txt");
             Require(nameColumn.SortDirection == System.ComponentModel.ListSortDirection.Ascending,
                 "Header sorting queries the full library and resets to the first page");
+            var markedSort = ((Button)main.FindName("SortButton")).ContextMenu.Items.OfType<MenuItem>()
+                .Where(item => item.IsChecked).Select(item => (string)item.Tag);
+            Require(markedSort.SequenceEqual(["Name", "Ascending"]), "Sorting by a column also updates the sort menu");
             Require(CollectionViewSource.GetDefaultView(vm.Files).SortDescriptions.Count == 0, "No local page sort remains active");
             onSorting.Invoke(grid, [new DataGridSortingEventArgs(nameColumn)]);
             PumpUntil(() => !vm.IsLoading && vm.Files[0].OriginalName == "file-204.txt");
@@ -656,22 +665,54 @@ internal static partial class Program
 
     private static void CheckStatusFilters(MainWindow main, MainViewModel vm)
     {
+        void InvokeChip(Button chip)
+        {
+            System.Windows.Automation.Provider.IInvokeProvider peer = new System.Windows.Automation.Peers.ButtonAutomationPeer(chip);
+            peer.Invoke();
+            PumpUntil(() => !chip.IsVisible && !vm.IsLoading);
+        }
+
         var untagged = (System.Windows.Controls.Primitives.ToggleButton)main.FindName("UntaggedFilterButton");
         var missing = (System.Windows.Controls.Primitives.ToggleButton)main.FindName("MissingFilterButton");
+        var untaggedChip = (Button)main.FindName("UntaggedFilterChip");
+        var missingChip = (Button)main.FindName("MissingFilterChip");
         var untaggedCount = (TextBlock)main.FindName("UntaggedFilterCount");
         var missingCount = (TextBlock)main.FindName("MissingFilterCount");
+        Require(!untaggedChip.IsVisible && !missingChip.IsVisible, "Inactive status filters take no space in the search box");
         Require(untaggedCount.Text == "205" && missingCount.Text == "0", "Status filters display counts for the whole library");
         var filter = vm.ToggleMissingCommand.ExecuteAsync(null);
         PumpUntil(() => filter.IsCompleted && !vm.IsLoading);
-        Require(missing.IsChecked == true && vm.TotalFiles == 0, "Missing filter excludes available files");
+        Require(missing.IsChecked == true && missingChip.IsVisible && !untaggedChip.IsVisible && vm.TotalFiles == 0,
+            "Missing filter shows only its own chip and excludes available files");
         filter = vm.ToggleUntaggedCommand.ExecuteAsync(null);
         PumpUntil(() => filter.IsCompleted && !vm.IsLoading);
-        Require(untagged.IsChecked == true && missing.IsChecked == true, "Status filters can be active together");
+        Require(untagged.IsChecked == true && missing.IsChecked == true && untaggedChip.IsVisible && missingChip.IsVisible,
+            "Status filters can be active together");
+        vm.SearchTags.Add("22");
+        Reload(vm);
         Capture(main, "sidebar-status-filters");
+        InvokeChip(missingChip);
+        Require(missing.IsChecked == false && untagged.IsChecked == true && untaggedChip.IsVisible && vm.SearchTags.SequenceEqual(["22"]),
+            "Removing the missing chip preserves the other filter and ordinary tags");
+        vm.RemoveSearchTagCommand.Execute("22");
+        PumpUntil(() => !vm.IsLoading);
+        Require(untaggedChip.IsVisible && vm.TotalFiles == 205, "Removing an ordinary tag preserves the untagged filter");
+        InvokeChip(untaggedChip);
+        Require(untagged.IsChecked == false && !vm.HasFilters, "Removing the last chip clears its sidebar toggle");
+        filter = vm.ToggleMissingCommand.ExecuteAsync(null);
+        PumpUntil(() => filter.IsCompleted && !vm.IsLoading);
+        filter = vm.ToggleMissingCommand.ExecuteAsync(null);
+        PumpUntil(() => filter.IsCompleted && !vm.IsLoading);
+        Require(!missingChip.IsVisible && vm.TotalFiles == 205, "Toggling off from the sidebar removes the chip");
+        filter = vm.ToggleMissingCommand.ExecuteAsync(null);
+        PumpUntil(() => filter.IsCompleted && !vm.IsLoading);
+        filter = vm.ToggleUntaggedCommand.ExecuteAsync(null);
+        PumpUntil(() => filter.IsCompleted && !vm.IsLoading);
         filter = vm.ClearFiltersCommand.ExecuteAsync(null);
         PumpUntil(() => filter.IsCompleted && !vm.IsLoading);
-        Require(!vm.HasFilters && untagged.IsChecked == false && missing.IsChecked == false && vm.TotalFiles == 205,
-            "Clear filters restores both toggles and the catalog");
+        Require(!vm.HasFilters && untagged.IsChecked == false && missing.IsChecked == false &&
+            !untaggedChip.IsVisible && !missingChip.IsVisible && vm.TotalFiles == 205,
+            "Clear filters removes both chips and restores the toggles and catalog");
     }
 
     private static void CheckResultsPreview(MainViewModel vm)
@@ -1615,8 +1656,10 @@ internal static partial class Program
         var realized = Enumerable.Range(0, index.Items.Count).Count(i => index.ItemContainerGenerator.ContainerFromIndex(i) != null);
         Require(realized > 0 && realized < 100, $"Tag sidebar virtualizes {realized}/500 rows");
         var popup = (System.Windows.Controls.Primitives.Popup)main.FindName("TagSuggestionsPopup");
+        ((TextBox)main.FindName("SearchBox")).Focus();
         popup.IsOpen = true;
         var suggestions = (ListBox)main.FindName("TagSuggestionsList");
+        main.UpdateLayout();
         PumpUntil(() => suggestions.IsVisible && suggestions.ItemContainerGenerator.ContainerFromIndex(0) != null);
         realized = Enumerable.Range(0, suggestions.Items.Count).Count(i => suggestions.ItemContainerGenerator.ContainerFromIndex(i) != null);
         Require(realized > 0 && realized < 100, $"Tag suggestions virtualize {realized}/500 rows");
